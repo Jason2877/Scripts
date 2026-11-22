@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.4.0
+// @version      1.5.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -22,7 +22,7 @@
  * Four former scripts, one file. Each feature is a module with its own storage
  * namespace, so settings never collide:
  *
- *   filter  (cf.)      Category Filter       hide categories/keywords, green highlight list, "new since last visit" marks,
+ *   filter  (cf.)      Category Filter       hide categories/keywords, green highlight list, "new since Mark seen" marks,
  *                                            name/width layout, 12-hour times, plain colors, dark theme
  *   send    (send.)    Send to Client        qBittorrent / Transmission / Deluge
  *   at      (at.)      Nyaa -> AnimeTosho    AT link next to each torrent
@@ -709,8 +709,6 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     // Storage keys are unchanged from earlier versions, so existing settings and backup files keep working.
     const KEY_DISABLED = 'disabledCats:' + HOST; // ids are per-site, so the setting is too
     const KEY_TRACK = 'newTracking:' + HOST;      // per site
-    const VISIT_GAP_MS = 30 * 60 * 1000;          // this long without activity = the next page load is a new visit
-    const TOUCH_EVERY_MS = 60 * 1000;             // how often activity (clicks, keys, scrolling) is written down
     const THEMES = ['default', 'net'];
     const NEW_MODES = ['off', 'highlight', 'only'];
     const NAME_MODES = ['default', 'wrap', 'wide']; // site default (cut off) / wrap onto lines / one long line
@@ -905,18 +903,15 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         applyTimeFormat();
     }
 
-    // ---- new since your last visit ----
+    // ---- new since you last pressed "Mark seen" ----
     // nyaa torrent ids only ever go up, so "new" simply means "an id above a baseline we remember"
-    // (no clocks or time zones involved). A visit is a stretch of activity: after VISIT_GAP_MS away,
-    // the next page load moves the baseline up to the highest id you had seen, so whatever you saw
-    // last time counts as old and only newer uploads are new. The baseline stays put during a visit,
-    // so reloading the page does not make the new torrents vanish.
-    let tracking = null;           // { seenMax, baseline, since, lastActive }
+    // (no clocks or time zones involved). The baseline moves up only when you press "Mark seen":
+    // it then becomes the highest id you have had on screen. Nothing resets it by itself.
+    let tracking = null;           // { seenMax, baseline, since }
     let trackedThisLoad = false;
-    let lastTouchWrite = 0;
 
     const isCount = v => typeof v === 'number' && isFinite(v) && v >= 0;
-    const validTracking = t => !!t && typeof t === 'object' && isCount(t.seenMax) && isCount(t.baseline) && isCount(t.since) && isCount(t.lastActive);
+    const validTracking = t => !!t && typeof t === 'object' && isCount(t.seenMax) && isCount(t.baseline) && isCount(t.since);
 
     // Merge with what other tabs wrote, so an older tab can never move anything backwards
     function persistTracking() {
@@ -924,44 +919,25 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         if (validTracking(stored)) {
             if (stored.baseline > tracking.baseline) { tracking.baseline = stored.baseline; tracking.since = stored.since; }
             tracking.seenMax = Math.max(tracking.seenMax, stored.seenMax);
-            tracking.lastActive = Math.max(tracking.lastActive, stored.lastActive);
         }
-        GM_setValue(KEY_TRACK, tracking);
+        GM_setValue(KEY_TRACK, { seenMax: tracking.seenMax, baseline: tracking.baseline, since: tracking.since });
     }
 
     function updateTracking(maxId) {
-        const now = Date.now();
         if (!trackedThisLoad) {
             trackedThisLoad = true;
             const saved = GM_getValue(KEY_TRACK);
             if (validTracking(saved)) {
-                tracking = Object.assign({}, saved);
-                if (now - saved.lastActive > VISIT_GAP_MS) { // you were away: a new visit starts here
-                    tracking.baseline = saved.seenMax;
-                    tracking.since = saved.lastActive;
-                }
-                tracking.seenMax = Math.max(saved.seenMax, maxId);
+                tracking = { seenMax: Math.max(saved.seenMax, maxId), baseline: saved.baseline, since: saved.since };
             } else {
                 // first time on this site: start counting from what is on screen now
-                tracking = { seenMax: maxId, baseline: maxId, since: now, lastActive: now };
+                tracking = { seenMax: maxId, baseline: maxId, since: Date.now() };
             }
-            tracking.lastActive = now;
-            lastTouchWrite = now;
             persistTracking();
         } else if (maxId > tracking.seenMax) {
             tracking.seenMax = maxId;
             persistTracking();
         }
-    }
-
-    // Keeps a long reading session counted as one visit
-    function touchActivity() {
-        if (!tracking) return;
-        const now = Date.now();
-        if (now - lastTouchWrite < TOUCH_EVERY_MS) return;
-        lastTouchWrite = now;
-        tracking.lastActive = now;
-        persistTracking();
     }
 
     function markAllSeen() {
@@ -1363,10 +1339,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         plainLabel.append(plainBox, "Remove nyaa's own colors (green trusted / red remake rows and panels, green seeders and red leechers)");
         content.append(layoutLabel, nameSelect, fullLabel, timeLabel, plainLabel, themeSelect);
 
-        // new since the last visit
+        // new since the last "Mark seen"
         const newLabel = heading('New torrents:');
         newSelect = document.createElement('select');
-        [['off', 'Show everything'], ['highlight', 'Mark new since my last visit'], ['only', 'Only show new since my last visit']]
+        [['off', 'Show everything'], ['highlight', 'Mark new since I last pressed Mark seen'], ['only', 'Only show new since I last pressed Mark seen']]
             .forEach(([value, text]) => {
                 const o = document.createElement('option');
                 o.value = value;
@@ -1383,7 +1359,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         newStatus.className = 'ncf-note';
         const newNote = document.createElement('div');
         newNote.className = 'ncf-note';
-        newNote.textContent = 'A new visit starts after ' + (VISIT_GAP_MS / 60000) + ' minutes away from the site. The "Mark seen" button at the bottom right of a listing treats everything so far as seen.';
+        newNote.textContent = 'New means uploaded after the last time you pressed "Mark seen" (the button at the bottom right of a listing). Nothing resets it automatically.';
         content.append(newLabel, newSelect, newStatus, newNote);
         showNewStatus(lastNewCount);
 
@@ -1397,10 +1373,6 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     Core.backup.register('filter', { collect: collectSettings, apply: applyImported });
     applyFilter();
-
-    // Clicks, key presses and scrolling keep a long reading session counted as one visit
-    ['pointerdown', 'keydown', 'scroll'].forEach(type =>
-        window.addEventListener(type, touchActivity, { passive: true, capture: true }));
 
     // Re-apply whenever anything on the page changes (another script/extension rebuilding or replacing
     // the table, a new page of results, ...). Shared observer, see Core.onDomChange. Our own filtering

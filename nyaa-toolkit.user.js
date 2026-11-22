@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.3.1
+// @version      1.3.2
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -487,6 +487,14 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             background:var(--n-surface2) !important; color:var(--n-text) !important; border:1px solid var(--n-border) !important; border-radius:6px; box-shadow:none;
         }
         body.ncf-theme-net .form-control:focus { border-color:var(--n-accent) !important; box-shadow:none; }
+        /* search box: the button next to the input overlaps it by 1px and is drawn later, so it hid the input's
+           right border when focused. Raise the focused/hovered control above its neighbours, square off the joined corners. */
+        body.ncf-theme-net .input-group .form-control:focus, body.ncf-theme-net .input-group select:focus,
+        body.ncf-theme-net .input-group .form-control:hover, body.ncf-theme-net .input-group select:hover { position:relative; z-index:4; border-color:var(--n-accent) !important; }
+        body.ncf-theme-net .input-group-btn .btn:focus, body.ncf-theme-net .input-group-btn .btn:hover { position:relative; z-index:4; }
+        body.ncf-theme-net .input-group .form-control:not(:last-child), body.ncf-theme-net .input-group select:not(:last-child) { border-top-right-radius:0 !important; border-bottom-right-radius:0 !important; }
+        body.ncf-theme-net .input-group .form-control:not(:first-child), body.ncf-theme-net .input-group select:not(:first-child),
+        body.ncf-theme-net .input-group-btn:not(:first-child) > .btn { border-top-left-radius:0 !important; border-bottom-left-radius:0 !important; }
         body.ncf-theme-net .btn-default, body.ncf-theme-net .btn-primary, body.ncf-theme-net .btn-success, body.ncf-theme-net .btn-danger, body.ncf-theme-net .btn-info, body.ncf-theme-net .btn-warning {
             background:var(--n-surface2) !important; color:var(--n-text) !important; border:1px solid var(--n-border) !important; border-radius:6px; text-shadow:none; box-shadow:none;
         }

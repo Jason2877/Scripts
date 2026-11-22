@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.2.2
+// @version      1.2.3
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -72,6 +72,17 @@ const IGNORE = '.ncf-panel, .nsc-overlay, .nsc-toast, .nat-btn, .ny-btn, #ny-toa
 
 const Core = { PALETTE };
 
+// The Links column of a listing row holds icons added by nyaa and by our features. Nyaa leaves a
+// whitespace gap between its own icons but our icons are inserted without one, so the gaps differ.
+// Dropping the whitespace and giving every link the same margin (.nt-links) makes them even.
+Core.tidyLinkCell = function (td) {
+    if (!td) return;
+    td.classList.add('nt-links');
+    Array.from(td.childNodes).forEach(n => {
+        if (n.nodeType === 3 && !n.nodeValue.trim()) n.remove();
+    });
+};
+
 const coreStyle = document.createElement('style');
 coreStyle.textContent =
     '.nt-toast{' + PALETTE + 'position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 14px;border-radius:8px;' +
@@ -79,7 +90,10 @@ coreStyle.textContent =
     'font:13px sans-serif;max-width:380px;box-shadow:0 2px 8px rgba(0,0,0,.4);word-break:break-word;white-space:pre-line}' +
     '.nt-toast.nt-err{border-left-color:var(--n-red)}';
 coreStyle.textContent += `
-.nt-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:center;justify-content:center}
+.nt-overlay{
+.nt-links{white-space:nowrap}
+.nt-links>a{display:inline-block;min-width:1.3em;margin:0 3px !important;text-align:center;vertical-align:middle}
+position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:center;justify-content:center}
 .nt-dialog{${PALETTE}background:var(--n-surface);color:var(--n-text);border:1px solid var(--n-border);border-radius:10px;width:min(1000px,95vw);height:min(86vh,840px);display:flex;flex-direction:column;font:14px sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.6);color-scheme:dark}
 .nt-head{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--n-border);font-weight:bold}
 .nt-tabs{display:flex;gap:4px;flex:1;flex-wrap:wrap}
@@ -2028,6 +2042,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
                 return t ? t.textContent.trim() : 'torrent';
             }, false, sent);
             mag.insertAdjacentElement('afterend', link);
+            Core.tidyLinkCell(mag.closest('td'));
         });
 
         // /view/ pages: a labelled link in the footer next to "Download Torrent" / "Magnet"
@@ -2254,6 +2269,7 @@ Modules.at = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener
       const id = (link.getAttribute('href').match(/\/view\/(\d+)/) || [])[1];
       if (!id) return;
       cell.appendChild(makeButton(id, () => listingTitle(row), hashFrom(row), 'AT', cached(id)));
+      Core.tidyLinkCell(cell);
     });
 
     // Torrent view page: to the right of Download / Magnet (and the send-to-client link, if present)

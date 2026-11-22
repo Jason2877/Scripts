@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.3.0
+// @version      1.3.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -411,8 +411,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const style = document.createElement('style');
     style.textContent = `
         tr.ncf-hidden { display: none !important; }
-        /* highlight list: a green wash drawn as an image layer, so it sits on top of any row background */
-        table.torrent-list > tbody > tr.ncf-hl > td { background-image: linear-gradient(rgba(63,185,80,.22), rgba(63,185,80,.22)) !important; }
+        /* highlight list: a green wash drawn with an inset shadow, so no row/theme background rule can cancel it */
+        table.torrent-list > tbody > tr.ncf-hl > td { box-shadow: inset 0 0 0 9999px rgba(63,185,80,.22) !important; }
+        body.ncf-new-highlight table.torrent-list > tbody > tr.ncf-hl.ncf-new > td:first-child { box-shadow: inset 4px 0 0 #43a047, inset 0 0 0 9999px rgba(63,185,80,.22) !important; }
         .ncf-panel { background:#22262a; color:#e4e6e8; border:1px solid #4a5158; color-scheme:dark; }
         .ncf-panel button, .ncf-panel textarea { background:#14171a; color:#e4e6e8; border:1px solid #4a5158; border-radius:4px; }
         .ncf-panel button { background:#323840; cursor:pointer; padding:2px 8px; }
@@ -932,7 +933,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             const hiddenByNew = newMode === 'only' && ids[i] !== null && !isNew;
             if (isNew && !hiddenByCat && !hiddenByKeyword) newCount++;
             row.classList.toggle('ncf-new', isNew);
-            row.classList.toggle('ncf-hl', hlMatchers.length > 0 && hlMatchers.some(re => re.test(title)));
+            const shown = (titleLink(row) || {}).textContent || ''; // also the visible text, so English titles can be matched
+            row.classList.toggle('ncf-hl', hlMatchers.length > 0 && hlMatchers.some(re => re.test(title) || re.test(shown)));
             row.classList.toggle('ncf-hidden', hiddenByCat || hiddenByKeyword || hiddenByNew);
         });
         lastNewCount = newCount;

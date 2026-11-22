@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.2.1
+// @version      1.2.2
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -68,7 +68,7 @@ const isEnabled = name => _get('core.enabled.' + name, true) !== false;
 const PALETTE = '--n-bg:#0d1117;--n-surface:#151b23;--n-surface2:#1c2530;--n-border:#2a3441;--n-soft:#222b36;--n-text:#dce3ea;--n-muted:#8b98a7;--n-link:#6cb2ff;--n-accent:#3d8bfd;--n-accent-soft:rgba(61,139,253,.15);--n-green:#3fb950;--n-red:#f85149;';
 
 // Our own widgets: changes inside them never need a re-scan of the page
-const IGNORE = '.ncf-panel, .nsc-overlay, .nsc-toast, .nsc-gear, .nat-btn, .ny-btn, #ny-toast, #ny-lk, .nt-toast, .nt-overlay, .nt-gear';
+const IGNORE = '.ncf-panel, .nsc-overlay, .nsc-toast, .nat-btn, .ny-btn, #ny-toast, #ny-lk, .nt-toast, .nt-overlay';
 
 const Core = { PALETTE };
 
@@ -1700,7 +1700,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
 
     const style = document.createElement('style');
     style.textContent = `
-        .nsc-dialog,.nsc-toast,.nsc-gear{${PALETTE}}
+        .nsc-dialog,.nsc-toast{${PALETTE}}
         .nsc-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100000;display:flex;align-items:center;justify-content:center}
         .nsc-dialog{background:var(--n-surface);color:var(--n-text);border:1px solid var(--n-border);border-radius:10px;padding:16px 18px;width:min(460px,92vw);max-height:90vh;overflow:auto;font:14px sans-serif;box-shadow:0 4px 20px rgba(0,0,0,.6);color-scheme:dark}
         .nsc-dialog:focus{outline:none}
@@ -1724,8 +1724,6 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
         .nsc-msg{margin-top:8px;font-size:12px;word-break:break-word;color:var(--n-muted)}
         .nsc-toast{position:fixed;top:12px;right:12px;z-index:100001;padding:8px 14px;border-radius:8px;background:var(--n-surface2);color:var(--n-text);border:1px solid var(--n-border);border-left:4px solid var(--n-green);font:13px sans-serif;max-width:360px;box-shadow:0 2px 8px rgba(0,0,0,.4);word-break:break-word}
         .nsc-toast.nsc-err{border-left-color:var(--n-red)}
-        .nsc-gear{position:fixed;bottom:12px;left:12px;z-index:9999;width:30px;height:30px;border-radius:50%;border:1px solid var(--n-border);background:var(--n-surface);color:var(--n-text);cursor:pointer;font-size:16px;line-height:1}
-        .nsc-gear:hover{border-color:var(--n-accent)}
         .nsc-send{cursor:pointer}
         .nsc-send.nsc-sent{color:#3fb950}
         .nsc-send.nsc-busy{opacity:.4;pointer-events:none}

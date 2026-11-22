@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.5.0
+// @version      1.5.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -710,7 +710,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const KEY_DISABLED = 'disabledCats:' + HOST; // ids are per-site, so the setting is too
     const KEY_TRACK = 'newTracking:' + HOST;      // per site
     const THEMES = ['default', 'net'];
-    const NEW_MODES = ['off', 'highlight', 'only'];
+    const NEW_MODES = ['off', 'highlight'];
+    if (GM_getValue('newTorrentsMode') === 'only') GM_setValue('newTorrentsMode', 'highlight'); // the removed "only show new" choice
     const NAME_MODES = ['default', 'wrap', 'wide']; // site default (cut off) / wrap onto lines / one long line
 
     const S = Core.defineSettings(GM_getValue, GM_setValue, {
@@ -1021,12 +1022,11 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             const title = rowTitle(row);
             const hiddenByKeyword = matchers.some(re => re.test(title));
             const isNew = ids[i] !== null && tracking !== null && ids[i] > tracking.baseline;
-            const hiddenByNew = S.v.newMode === 'only' && ids[i] !== null && !isNew;
             if (isNew && !hiddenByCat && !hiddenByKeyword) newCount++;
             row.classList.toggle('ncf-new', isNew);
             const shown = (titleLink(row) || {}).textContent || ''; // also the visible text, so English titles can be matched
             row.classList.toggle('ncf-hl', hlMatchers.length > 0 && hlMatchers.some(re => re.test(title) || re.test(shown)));
-            row.classList.toggle('ncf-hidden', hiddenByCat || hiddenByKeyword || hiddenByNew);
+            row.classList.toggle('ncf-hidden', hiddenByCat || hiddenByKeyword);
         });
         lastNewCount = newCount;
         showNewStatus(newCount);
@@ -1342,7 +1342,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         // new since the last "Mark seen"
         const newLabel = heading('New torrents:');
         newSelect = document.createElement('select');
-        [['off', 'Show everything'], ['highlight', 'Mark new since I last pressed Mark seen'], ['only', 'Only show new since I last pressed Mark seen']]
+        [['off', 'Show everything'], ['highlight', 'Mark new since I last pressed Mark seen']]
             .forEach(([value, text]) => {
                 const o = document.createElement('option');
                 o.value = value;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.2.0
+// @version      1.2.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -401,6 +401,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         .ncf-panel button { background:#323840; cursor:pointer; padding:2px 8px; }
         .ncf-panel button:hover { background:#3d444d; }
         .ncf-panel button:disabled { opacity:.5; cursor:default; }
+        .ncf-panel button { position:relative; }
+        .ncf-panel button:hover, .ncf-panel button:focus { z-index:1; }
         .ncf-note { font-size:11px; opacity:.75; margin-top:4px; max-width:260px; white-space:normal; }
         .ncf-error { font-size:11px; color:#ff8a80; margin-top:4px; max-width:260px; white-space:normal; word-break:break-word; }
         .ncf-panel select { background:#14171a; color:#e4e6e8; border:1px solid #4a5158; border-radius:4px; max-width:100%; }

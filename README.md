@@ -19,8 +19,8 @@ Tampermonkey offers to install it. The script only runs on `https://nyaa.si/*`.
 
 ## Using it
 
-- Settings: **Alt+M**, the gear next to "Mark seen" on listing pages, or the
-  Tampermonkey menu. Tabs: General, Filter & display, Torrent client,
+- Settings: **Alt+M**, the gear in the top bar (left of the search controls),
+  or the Tampermonkey menu. "Mark seen" sits next to it on listing pages. Tabs: General, Filter & display, Torrent client,
   English titles.
 - Hotkeys for English titles: **Alt+R** toggles English/romaji, **Alt+L**
   looks up the hovered title, **Alt+E** edits its translation.

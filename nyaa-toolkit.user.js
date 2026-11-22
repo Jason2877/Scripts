@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.1
+// @version      1.6.2
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -964,7 +964,12 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     function updateSeenQuick(newCount) {
         if (!seenQuick) return;
         seenQuick.textContent = newCount > 0 ? '✓ Mark seen (' + newCount + ' new)' : '✓ Mark seen';
-        seenQuick.disabled = !tracking;
+        // nothing new on this page: nothing to mark (also stops a page with no new rows, such as a search,
+        // from marking uploads seen that were never shown on it)
+        seenQuick.disabled = !tracking || newCount === 0;
+        seenQuick.title = newCount > 0
+            ? 'Treat everything on the site so far as seen; only torrents uploaded after this get the green mark'
+            : 'Nothing new on this page';
     }
 
     function showNewStatus(newCount) {

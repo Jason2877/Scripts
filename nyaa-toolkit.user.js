@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.0
+// @version      1.6.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1169,13 +1169,16 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     // controls. Mark seen only means something on a torrent list, so other pages get the gear alone.
     // Everything else is in the settings window (Alt+M, "Filter & display" tab).
     // If the top bar's search form cannot be found, a small floating pill at the bottom right is used instead.
-    const navForm = () => document.querySelector('.navbar form.navbar-form') || document.querySelector('.navbar form[action="/"]');
+    // nyaa has two search forms in the bar (one for narrow screens, hidden on a wide one): use the one that is showing
+    const navForm = () => [...document.querySelectorAll('.navbar form.navbar-form')].find(f => f.getClientRects().length > 0) || null;
 
     function placePanel() {
         const form = navForm();
         if (form && form.parentNode) {
             panel.classList.add('ncf-in-nav');
             panel.style.cssText = '';
+            // keep the search form exactly where it was: bootstrap's margin rules depend on what follows it
+            if (!form.dataset.ncfMargin) { form.dataset.ncfMargin = '1'; form.style.marginRight = getComputedStyle(form).marginRight; }
             form.after(panel); // floated right, so it ends up on the left of the (also right-floated) search form
         } else {
             panel.classList.remove('ncf-in-nav');

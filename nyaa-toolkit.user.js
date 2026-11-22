@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.5.1
+// @version      1.6.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -520,6 +520,11 @@ Core.css = {
         .ncf-panel button { position:relative; }
         .ncf-panel button:focus { z-index:1; }
         .ncf-panel button:hover { z-index:2; }
+        /* in the top bar: no box of its own, buttons the same height as the search controls next to them */
+        body .ncf-panel.ncf-in-nav { position:static !important; float:right; display:flex !important; align-items:center; background:none !important; border:0 !important; box-shadow:none !important; padding:0 !important; margin:8px 10px 0 0; height:34px; font-size:14px; }
+        body .ncf-panel.ncf-in-nav button { height:34px; padding:0 12px; font-size:14px; line-height:1; }
+        body .ncf-panel.ncf-in-nav button.ncf-gear { padding:0 10px; font-size:17px; }
+        body .ncf-panel.ncf-in-nav button.ncf-gear.ncf-alone { border-radius:4px; margin-right:0; }
         .ncf-note { font-size:11px; opacity:.75; margin-top:4px; max-width:260px; white-space:normal; }
         .ncf-error { font-size:11px; color:#ff8a80; margin-top:4px; max-width:260px; white-space:normal; word-break:break-word; }
         .ncf-panel select { background:#14171a; color:#e4e6e8; border:1px solid #4a5158; border-radius:4px; max-width:100%; }
@@ -1160,36 +1165,60 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         }
     }
 
-    // The small pill that stays on listing pages: just the "Mark seen" shortcut.
+    // The gear (settings) and the "Mark seen" shortcut, placed in nyaa's top bar just left of the search
+    // controls. Mark seen only means something on a torrent list, so other pages get the gear alone.
     // Everything else is in the settings window (Alt+M, "Filter & display" tab).
+    // If the top bar's search form cannot be found, a small floating pill at the bottom right is used instead.
+    const navForm = () => document.querySelector('.navbar form.navbar-form') || document.querySelector('.navbar form[action="/"]');
+
+    function placePanel() {
+        const form = navForm();
+        if (form && form.parentNode) {
+            panel.classList.add('ncf-in-nav');
+            panel.style.cssText = '';
+            form.after(panel); // floated right, so it ends up on the left of the (also right-floated) search form
+        } else {
+            panel.classList.remove('ncf-in-nav');
+            panel.style.cssText =
+                'position:fixed;bottom:12px;right:12px;z-index:9999;padding:4px 6px;display:flex;align-items:center;' +
+                'border-radius:6px;font:12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5);';
+            document.body.appendChild(panel);
+        }
+    }
+
     function ensurePanel() {
         if (panel) {
-            if (!panel.isConnected) document.body.appendChild(panel);
+            if (!panel.isConnected) placePanel();
             return;
         }
-        if (!document.querySelector('table.torrent-list')) return; // e.g. a /view/ page
+        const onListing = !!document.querySelector('table.torrent-list');
+        if (!onListing && !navForm()) return; // nowhere sensible to put just a gear
 
         panel = document.createElement('div');
         panel.className = 'ncf-panel';
-        panel.style.cssText =
-            'position:fixed;bottom:12px;right:12px;z-index:9999;padding:4px 6px;display:flex;align-items:center;' +
-            'border-radius:6px;font:12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5);';
-        seenQuick = document.createElement('button');
-        seenQuick.className = 'ncf-seen-quick';
-        seenQuick.title = 'Treat everything on the site so far as seen; only torrents uploaded after this get the green mark';
-        seenQuick.onclick = () => markAllSeen();
+        panel.style.display = 'flex';
+        panel.style.alignItems = 'center';
         // the gear is attached to the left of "Mark seen" and opens the settings window (same as Alt+M)
         const gearBtn = document.createElement('button');
         gearBtn.className = 'ncf-gear';
         gearBtn.textContent = '\u2699';
         gearBtn.title = 'Nyaa Toolkit settings (Alt+M)';
         gearBtn.setAttribute('aria-label', 'Nyaa Toolkit settings');
-        gearBtn.style.cssText = 'border-top-right-radius:0;border-bottom-right-radius:0;margin-right:-1px;padding:2px 7px;';
         gearBtn.onclick = () => Core.settings.open();
-        seenQuick.style.cssText = 'border-top-left-radius:0;border-bottom-left-radius:0;';
-        panel.append(gearBtn, seenQuick);
+        if (onListing) {
+            seenQuick = document.createElement('button');
+            seenQuick.className = 'ncf-seen-quick';
+            seenQuick.title = 'Treat everything on the site so far as seen; only torrents uploaded after this get the green mark';
+            seenQuick.onclick = () => markAllSeen();
+            gearBtn.style.cssText = 'border-top-right-radius:0;border-bottom-right-radius:0;margin-right:-1px;';
+            seenQuick.style.cssText = 'border-top-left-radius:0;border-bottom-left-radius:0;';
+            panel.append(gearBtn, seenQuick);
+        } else {
+            gearBtn.classList.add('ncf-alone');
+            panel.append(gearBtn);
+        }
+        placePanel();
         updateSeenQuick(lastNewCount);
-        document.body.appendChild(panel);
     }
 
     // The "Filter & display" tab of the settings window

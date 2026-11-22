@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.3.2
+// @version      1.4.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -22,7 +22,8 @@
  * Four former scripts, one file. Each feature is a module with its own storage
  * namespace, so settings never collide:
  *
- *   filter  (cf.)      Category Filter       hide categories/keywords, "new" marks, layout, theme
+ *   filter  (cf.)      Category Filter       hide categories/keywords, green highlight list, "new since last visit" marks,
+ *                                            name/width layout, 12-hour times, plain colors, dark theme
  *   send    (send.)    Send to Client        qBittorrent / Transmission / Deluge
  *   at      (at.)      Nyaa -> AnimeTosho    AT link next to each torrent
  *   titles  (titles.)  English Titles        AniList titles, translation manager, Alt+R / Alt+L / Alt+E
@@ -31,8 +32,12 @@
  * the console and does not stop the others.
  *
  * SETTINGS
- *   One window for everything: Alt+M, or the userscript menu.
- *   Tabs: General (switch features on/off, backup), Filter & display, Torrent client, English titles.
+ *   One window for everything: Alt+M, the gear next to "Mark seen" on listing pages, or the userscript menu.
+ *   Tabs: General (switch features on/off, backup, hotkeys), Filter & display, Torrent client, English titles.
+ *
+ * SOURCE
+ *   This file is built from several source files (src/*.js, joined by build.py); edit those, not this file.
+ *   All CSS is in src/15-styles.js, with the rules for working with the dark theme at the top.
  *
  * BACKUP
  *   One JSON file holds every module. Import also reads the old per-script files
@@ -71,6 +76,80 @@ const PALETTE = '--n-bg:#0d1117;--n-surface:#151b23;--n-surface2:#1c2530;--n-bor
 const IGNORE = '.ncf-panel, .nsc-overlay, .nsc-toast, .nat-btn, .ny-btn, #ny-toast, #ny-lk, .nt-toast, .nt-overlay';
 
 const Core = { PALETTE };
+
+// ---- Settings helper ----
+// A module describes its simple settings once, as a table, and gets loading, saving, backup export and
+// validated backup import from it. Instead of a variable plus three hand-written places per setting:
+//
+//   const S = Core.defineSettings(GM_getValue, GM_setValue, {
+//       theme: { key: 'theme', type: 'enum', values: ['default', 'net'], def: 'default' },
+//       time12: { key: 'time12h', type: 'bool', def: false },
+//   });
+//   S.v.theme                 current value (always valid)
+//   S.set('theme', 'net')     validate + remember + save
+//   S.save('keywords')        save S.v.keywords after changing it in place
+//   S.collect()               { storageKey: value, ... } for a backup file
+//   S.importKey(key, value)   undefined = not one of ours, false = rejected (bad shape), true = applied
+//   S.reload()                read everything again from storage
+//   (fourth argument { lazy: true } skips the first load; call S.reload() before using S.v)
+//
+// Types: bool, enum (values: list or a function returning one), lines (list of non-empty strings),
+// string (maxLength). The backup file is untrusted input, so importKey checks every value.
+Core.defineSettings = function (get, set, schema, opts = {}) {
+    const asLines = v => (Array.isArray(v) ? v.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()) : []);
+    const options = e => (typeof e.values === 'function' ? e.values() : e.values);
+    const kinds = {
+        bool: {
+            load: (raw, e) => (e.def === true ? raw !== false : raw === true),
+            valid: v => typeof v === 'boolean',
+            norm: v => v,
+        },
+        enum: {
+            load: (raw, e) => (options(e).includes(raw) ? raw : e.def),
+            valid: (v, e) => options(e).includes(v),
+            norm: v => v,
+        },
+        lines: {
+            load: raw => asLines(raw),
+            valid: v => Array.isArray(v) && v.length <= 1000 && v.every(s => typeof s === 'string' && s.length <= 500),
+            norm: asLines,
+        },
+        string: {
+            load: (raw, e) => (typeof raw === 'string' ? raw : e.def),
+            valid: (v, e) => typeof v === 'string' && v.length <= (e.maxLength || 2000),
+            norm: v => v,
+        },
+    };
+    const names = Object.keys(schema);
+    const byKey = {};
+    names.forEach(n => { byKey[schema[n].key] = n; });
+
+    const store = { v: {}, asLines };
+    store.reload = () => names.forEach(n => {
+        const e = schema[n];
+        store.v[n] = kinds[e.type].load(get(e.key, e.def), e);
+    });
+    store.save = name => set(schema[name].key, store.v[name]);
+    store.set = (name, value) => {
+        store.v[name] = kinds[schema[name].type].norm(value);
+        store.save(name);
+    };
+    store.collect = () => {
+        const out = {};
+        names.forEach(n => { out[schema[n].key] = Array.isArray(store.v[n]) ? store.v[n].slice() : store.v[n]; });
+        return out;
+    };
+    store.importKey = (key, value) => {
+        const n = byKey[key];
+        if (n === undefined) return undefined;
+        const e = schema[n];
+        if (!kinds[e.type].valid(value, e)) return false;
+        store.set(n, value);
+        return true;
+    };
+    if (!opts.lazy) store.reload(); // lazy: the caller reloads first (needed when a list of allowed values is not ready yet)
+    return store;
+};
 
 // The Links column of a listing row holds icons added by nyaa and by our features. Nyaa leaves a
 // whitespace gap between its own icons but our icons are inserted without one, so the gaps differ.
@@ -402,14 +481,33 @@ Core.h = h;
 
 const Modules = {};
 
-Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener) {
-    'use strict';
+/* =====================================================================
+ * STYLES – every stylesheet the toolkit puts on nyaa.si, in one place
+ * =====================================================================
+ *
+ * Why this file exists: the dark theme overrides nyaa's own Bootstrap styles with "!important" and
+ * doubled selectors (body.ncf-theme-net.ncf-theme-net ...). Anything we draw on top of the page has
+ * to survive those rules, and several visual bugs came from losing to them. Rules of thumb:
+ *
+ *   1. Tints and highlights on table rows: draw with an inset box-shadow, never background.
+ *      The theme sets "background: transparent !important" on every cell, which erases a background.
+ *   2. Joined controls (button next to an input, gear next to "Mark seen"): neighbours overlap by 1px
+ *      and the later one paints over the earlier one's border. Give the hovered/focused control a higher
+ *      z-index (focus 1, hover 2 for our own panel; 4 for the search group).
+ *   3. Theme rules start with "body.ncf-theme-net" so they only apply when the option is on. Anything that
+ *      must work in every theme goes in "base" or "layout", and must not rely on theme variables (--n-*).
+ *   4. New rule that loses to the theme? Raise specificity (repeat a class) before reaching for more
+ *      "!important", and check it in the dark theme AND the default theme.
+ *
+ * Sections, joined in this order by the filter module:
+ *   base         our own panel, hidden rows, green highlight list, "new" bar
+ *   layout       name column modes, full page width
+ *   theme        the nyaa.net look (dark palette) and its fixes for nyaa's own widgets
+ *   plainColors  removes nyaa's green/red text colours
+ */
 
-    const HOST = location.hostname;
-
-    // Hide via our own class so we never touch inline styles other scripts/extensions use
-    const style = document.createElement('style');
-    style.textContent = `
+Core.css = {
+    base: `
         tr.ncf-hidden { display: none !important; }
         /* highlight list: a green wash drawn with an inset shadow, so no row/theme background rule can cancel it */
         table.torrent-list > tbody > tr.ncf-hl > td { box-shadow: inset 0 0 0 9999px rgba(63,185,80,.22) !important; }
@@ -429,6 +527,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         /* "Mark new": a green bar on the left edge of the row, no background colour */
         body.ncf-new-highlight tr.ncf-new > td:first-child { box-shadow: inset 4px 0 0 #43a047; }
 
+    `,
+    layout: `
         /* Name column. nyaa cuts names off at 603px with an ellipsis ("...") on wide screens;
            !important is needed to beat its own media-query rules. */
         body.ncf-names-wrap td.ncf-name {
@@ -454,6 +554,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         @media (min-width: 1200px) { body.ncf-names-wide .container.ncf-table-container { min-width: 1170px !important; } }
         body.ncf-fullwidth.ncf-names-wide .container.ncf-table-container { min-width: 100% !important; }
 
+    `,
+    theme: `
         /* ---- nyaa.net look (theme option): dark palette, compact rounded table, tinted status rows ---- */
         body.ncf-theme-net {
             --n-bg:#0d1117; --n-surface:#151b23; --n-surface2:#1c2530; --n-border:#2a3441; --n-soft:#222b36;
@@ -579,6 +681,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         body.ncf-theme-net .ncf-panel button { background:var(--n-surface2); border-color:var(--n-border); }
         body.ncf-theme-net .ncf-panel button:hover { border-color:var(--n-accent); }
 
+    `,
+    plainColors: `
         /* plain colours: the green seeders / red leechers numbers are inline styles on the site */
         body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color: green"], body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color:green"],
         body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color: red"], body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color:red"],
@@ -586,8 +690,42 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         body.ncf-plain-colors.ncf-plain-colors span[style*="color: red"], body.ncf-plain-colors.ncf-plain-colors span[style*="color:red"] {
             color: inherit !important; font-weight: inherit !important;
         }
-    `;
+    `,
+};
+
+Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener) {
+    'use strict';
+
+    const HOST = location.hostname;
+
+    // Hide via our own class so we never touch inline styles other scripts/extensions use
+    const style = document.createElement('style');
+    style.textContent = Core.css.base + Core.css.layout + Core.css.theme + Core.css.plainColors;
     document.head.appendChild(style);
+
+    // ---- settings ----
+    // Simple settings are one table (see Core.defineSettings in the core file): S.v.<name> holds the value,
+    // S.set(name, value) saves it, and backup export/import is generated from the same table.
+    // Storage keys are unchanged from earlier versions, so existing settings and backup files keep working.
+    const KEY_DISABLED = 'disabledCats:' + HOST; // ids are per-site, so the setting is too
+    const KEY_TRACK = 'newTracking:' + HOST;      // per site
+    const VISIT_GAP_MS = 30 * 60 * 1000;          // this long without activity = the next page load is a new visit
+    const TOUCH_EVERY_MS = 60 * 1000;             // how often activity (clicks, keys, scrolling) is written down
+    const THEMES = ['default', 'net'];
+    const NEW_MODES = ['off', 'highlight', 'only'];
+    const NAME_MODES = ['default', 'wrap', 'wide']; // site default (cut off) / wrap onto lines / one long line
+
+    const S = Core.defineSettings(GM_getValue, GM_setValue, {
+        keywords:    { key: 'hiddenKeywords',      type: 'lines', def: [] },            // hide titles matching these
+        highlight:   { key: 'highlightKeywords',   type: 'lines', def: [] },            // tint titles matching these green
+        wholeWords:  { key: 'keywordWholeWords',   type: 'bool',  def: false },         // plain lines match whole words only
+        nameMode:    { key: 'nameMode',            type: 'enum',  values: NAME_MODES, def: 'default' },
+        fullWidth:   { key: 'fullWidthPage',       type: 'bool',  def: false },
+        time12:      { key: 'time12h',             type: 'bool',  def: false },
+        theme:       { key: 'theme',               type: 'enum',  values: THEMES, def: 'default' },
+        plainColors: { key: 'plainColors',         type: 'bool',  def: true },          // remove nyaa's own green/red colours
+        newMode:     { key: 'newTorrentsMode',     type: 'enum',  values: NEW_MODES, def: 'off' },
+    });
 
     // Known categories per site. Anything else found on a page is added automatically
     // (label read from the row's category icon) and is shown by default.
@@ -612,23 +750,6 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         };
 
     const KNOWN_HOSTS = ['nyaa.si'];
-    const KEY_DISABLED = 'disabledCats:' + HOST; // ids are per-site, so the setting is too
-    const KEY_KEYWORDS = 'hiddenKeywords';
-    const KEY_WHOLE = 'keywordWholeWords';
-    const KEY_HL = 'highlightKeywords';
-    const KEY_NAMES = 'nameMode';
-    const KEY_FULL = 'fullWidthPage';
-    const KEY_TIME = 'time12h';
-    const KEY_THEME = 'theme';
-    const KEY_PLAIN = 'plainColors';
-    const THEMES = ['default', 'net'];
-    const KEY_NEWMODE = 'newTorrentsMode';
-    const NEW_MODES = ['off', 'highlight', 'only'];
-    const KEY_TRACK = 'newTracking:' + HOST;      // per site
-    const VISIT_GAP_MS = 30 * 60 * 1000;          // this long without activity = the next page load is a new visit
-    const TOUCH_EVERY_MS = 60 * 1000;             // how often activity (clicks, keys, scrolling) is written down
-    const NAME_MODES = ['default', 'wrap', 'wide']; // site default (cut off) / wrap onto lines / one long line
-
     const labels = Object.assign({}, STATIC_CATEGORIES); // grows as unknown categories are seen
 
     // We store what is HIDDEN, so a category we have never heard of is visible by default.
@@ -664,41 +785,33 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             return new RegExp(m[1], flags); // throws if the pattern is invalid
         }
         const body = escapeRe(line);
-        return wholeWords
+        return S.v.wholeWords
             ? new RegExp('(?<!' + WORD_CHAR + ')' + body + '(?!' + WORD_CHAR + ')', 'iu')
             : new RegExp(body, 'iu');
     }
 
-    const asLines = v => (Array.isArray(v) ? v.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()) : []);
-
-    let keywordLines = asLines(GM_getValue(KEY_KEYWORDS, []));
-    let wholeWords = GM_getValue(KEY_WHOLE, false) === true;
     let matchers = [];
     let badLines = [];
 
     // A second list with the same rules: rows whose title matches are tinted green instead of hidden.
-    let highlightLines = asLines(GM_getValue(KEY_HL, []));
     let hlMatchers = [];
     let hlBadLines = [];
 
     function compileKeywords() {
         matchers = [];
         badLines = [];
-        for (const line of keywordLines) {
+        for (const line of S.v.keywords) {
             try { matchers.push(compileLine(line)); } catch (e) { badLines.push(line); }
         }
         hlMatchers = [];
         hlBadLines = [];
-        for (const line of highlightLines) {
+        for (const line of S.v.highlight) {
             try { hlMatchers.push(compileLine(line)); } catch (e) { hlBadLines.push(line); }
         }
     }
     compileKeywords();
 
     // ---- layout ----
-    const savedMode = GM_getValue(KEY_NAMES, 'default');
-    let nameMode = NAME_MODES.includes(savedMode) ? savedMode : 'default';
-    let fullWidth = GM_getValue(KEY_FULL, false) === true;
 
     // Only touch the page layout on pages that list torrents
     function applyLayout() {
@@ -707,13 +820,13 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         // Tag the page container that holds the table, so one-line mode can widen just that one
         const holder = table && table.closest('.container');
         if (holder && !holder.classList.contains('ncf-table-container')) holder.classList.add('ncf-table-container');
-        document.body.classList.toggle('ncf-names-wrap', onListing && nameMode === 'wrap');
-        document.body.classList.toggle('ncf-names-wide', onListing && nameMode === 'wide');
-        document.body.classList.toggle('ncf-fullwidth', onListing && fullWidth);
-        document.body.classList.toggle('ncf-new-highlight', onListing && newMode === 'highlight');
-        document.body.classList.toggle('ncf-theme-net', theme === 'net'); // whole site, not only listings
-        document.body.classList.toggle('ncf-plain-colors', plainColors);
-        document.documentElement.classList.toggle('ncf-theme-root', theme === 'net');
+        document.body.classList.toggle('ncf-names-wrap', onListing && S.v.nameMode === 'wrap');
+        document.body.classList.toggle('ncf-names-wide', onListing && S.v.nameMode === 'wide');
+        document.body.classList.toggle('ncf-fullwidth', onListing && S.v.fullWidth);
+        document.body.classList.toggle('ncf-new-highlight', onListing && S.v.newMode === 'highlight');
+        document.body.classList.toggle('ncf-theme-net', S.v.theme === 'net'); // whole site, not only listings
+        document.body.classList.toggle('ncf-plain-colors', S.v.plainColors);
+        document.documentElement.classList.toggle('ncf-theme-root', S.v.theme === 'net');
     }
 
     // ---- plain colours ----
@@ -726,7 +839,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     ];
     function applyPlainColors() {
         for (const sw of COLOR_SWAPS) {
-            if (plainColors) {
+            if (S.v.plainColors) {
                 document.querySelectorAll(sw.sel).forEach(el => {
                     if (el.hasAttribute('data-' + sw.data)) return;
                     const c = sw.colors.find(x => el.classList.contains(x));
@@ -749,18 +862,14 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     }
 
     function saveLayout() {
-        GM_setValue(KEY_NAMES, nameMode);
-        GM_setValue(KEY_FULL, fullWidth);
+        S.save('nameMode');
+        S.save('fullWidth');
         applyLayout();
     }
 
     // ---- 12-hour times ----
     // nyaa prints "2026-10-10 16:39" (24-hour; view pages and comments add " UTC"). With the option on
     // we show "2026-10-10 4:39 PM" instead, and put the original text back when it is turned off.
-    let time12 = GM_getValue(KEY_TIME, false) === true;
-    let theme = GM_getValue(KEY_THEME, 'default');
-    if (!THEMES.includes(theme)) theme = 'default';
-    let plainColors = GM_getValue(KEY_PLAIN, true) !== false; // remove nyaa's own green/red/yellow colours (on by default)
     const TIME_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(:\d{2})?( UTC)?$/;
     const TIME12_RE = /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(:\d{2})? (AM|PM)( UTC)?$/;
 
@@ -778,7 +887,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         document.querySelectorAll('table.torrent-list tbody td, [data-timestamp]').forEach(el => {
             if (el.children.length) return;
             const current = el.textContent;
-            if (time12) {
+            if (S.v.time12) {
                 const converted = to12(current);
                 if (converted) {
                     el.dataset.ncf24 = current.trim();
@@ -792,7 +901,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     }
 
     function saveTime() {
-        GM_setValue(KEY_TIME, time12);
+        S.save('time12');
         applyTimeFormat();
     }
 
@@ -802,8 +911,6 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     // the next page load moves the baseline up to the highest id you had seen, so whatever you saw
     // last time counts as old and only newer uploads are new. The baseline stays put during a visit,
     // so reloading the page does not make the new torrents vanish.
-    const savedNewMode = GM_getValue(KEY_NEWMODE, 'off');
-    let newMode = NEW_MODES.includes(savedNewMode) ? savedNewMode : 'off';
     let tracking = null;           // { seenMax, baseline, since, lastActive }
     let trackedThisLoad = false;
     let lastTouchWrite = 0;
@@ -866,7 +973,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     }
 
     function formatWhen(ms) {
-        const opts = { dateStyle: 'medium', timeStyle: 'short', hour12: time12 }; // follows the 12/24-hour option
+        const opts = { dateStyle: 'medium', timeStyle: 'short', hour12: S.v.time12 }; // follows the 12/24-hour option
         try { return new Date(ms).toLocaleString(undefined, opts); } catch (e) { return new Date(ms).toISOString(); }
     }
 
@@ -938,7 +1045,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             const title = rowTitle(row);
             const hiddenByKeyword = matchers.some(re => re.test(title));
             const isNew = ids[i] !== null && tracking !== null && ids[i] > tracking.baseline;
-            const hiddenByNew = newMode === 'only' && ids[i] !== null && !isNew;
+            const hiddenByNew = S.v.newMode === 'only' && ids[i] !== null && !isNew;
             if (isNew && !hiddenByCat && !hiddenByKeyword) newCount++;
             row.classList.toggle('ncf-new', isNew);
             const shown = (titleLink(row) || {}).textContent || ''; // also the visible text, so English titles can be matched
@@ -955,9 +1062,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     }
 
     function saveKeywords() {
-        GM_setValue(KEY_KEYWORDS, keywordLines);
-        GM_setValue(KEY_HL, highlightLines);
-        GM_setValue(KEY_WHOLE, wholeWords);
+        S.save('keywords');
+        S.save('highlight');
+        S.save('wholeWords');
         compileKeywords();
         showKeywordErrors();
         applyFilter();
@@ -967,10 +1074,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const APP_ID = 'nyaa-category-filter';
 
     function collectSettings() {
-        const data = {
-            [KEY_KEYWORDS]: keywordLines, [KEY_HL]: highlightLines, [KEY_WHOLE]: wholeWords, [KEY_DISABLED]: disabled,
-            [KEY_NAMES]: nameMode, [KEY_FULL]: fullWidth, [KEY_TIME]: time12, [KEY_NEWMODE]: newMode, [KEY_THEME]: theme, [KEY_PLAIN]: plainColors,
-        };
+        const data = Object.assign(S.collect(), { [KEY_DISABLED]: disabled });
         for (const h of KNOWN_HOSTS) { // keep the other site's choices too
             const key = 'disabledCats:' + h;
             if (key === KEY_DISABLED) continue;
@@ -987,33 +1091,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         let applied = 0, ignored = 0;
         for (const [key, value] of Object.entries(settings)) {
             let ok = false;
-            if (key === KEY_KEYWORDS) {
-                ok = Array.isArray(value) && value.length <= 1000 && value.every(s => typeof s === 'string' && s.length <= 500);
-                if (ok) { keywordLines = asLines(value); GM_setValue(KEY_KEYWORDS, keywordLines); }
-            } else if (key === KEY_HL) {
-                ok = Array.isArray(value) && value.length <= 1000 && value.every(s => typeof s === 'string' && s.length <= 500);
-                if (ok) { highlightLines = asLines(value); GM_setValue(KEY_HL, highlightLines); }
-            } else if (key === KEY_WHOLE) {
-                ok = typeof value === 'boolean';
-                if (ok) { wholeWords = value; GM_setValue(KEY_WHOLE, value); }
-            } else if (key === KEY_NAMES) {
-                ok = NAME_MODES.includes(value);
-                if (ok) { nameMode = value; GM_setValue(KEY_NAMES, value); }
-            } else if (key === KEY_FULL) {
-                ok = typeof value === 'boolean';
-                if (ok) { fullWidth = value; GM_setValue(KEY_FULL, value); }
-            } else if (key === KEY_TIME) {
-                ok = typeof value === 'boolean';
-                if (ok) { time12 = value; GM_setValue(KEY_TIME, value); }
-            } else if (key === KEY_THEME) {
-                ok = THEMES.includes(value);
-                if (ok) { theme = value; GM_setValue(KEY_THEME, value); }
-            } else if (key === KEY_PLAIN) {
-                ok = typeof value === 'boolean';
-                if (ok) { plainColors = value; GM_setValue(KEY_PLAIN, value); }
-            } else if (key === KEY_NEWMODE) {
-                ok = NEW_MODES.includes(value);
-                if (ok) { newMode = value; GM_setValue(KEY_NEWMODE, value); }
+            const simple = S.importKey(key, value); // keywords, highlight, layout, theme, ... (see the settings table)
+            if (simple !== undefined) {
+                ok = simple;
             } else if (key.startsWith('disabledCats:') && KNOWN_HOSTS.includes(key.slice('disabledCats:'.length))) {
                 ok = isCatList(value);
                 if (ok) {
@@ -1059,15 +1139,15 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     // Push the in-memory state back into the panel controls (after an import)
     function syncPanel() {
-        if (kwBox) kwBox.value = keywordLines.join('\n');
-        if (hlBox) hlBox.value = highlightLines.join('\n');
-        if (wholeBox) wholeBox.checked = wholeWords;
-        if (nameSelect) nameSelect.value = nameMode;
-        if (fullBox) fullBox.checked = fullWidth;
-        if (timeBox) timeBox.checked = time12;
-        if (themeSelect) themeSelect.value = theme;
-        if (plainBox) plainBox.checked = plainColors;
-        if (newSelect) newSelect.value = newMode;
+        if (kwBox) kwBox.value = S.v.keywords.join('\n');
+        if (hlBox) hlBox.value = S.v.highlight.join('\n');
+        if (wholeBox) wholeBox.checked = S.v.wholeWords;
+        if (nameSelect) nameSelect.value = S.v.nameMode;
+        if (fullBox) fullBox.checked = S.v.fullWidth;
+        if (timeBox) timeBox.checked = S.v.time12;
+        if (themeSelect) themeSelect.value = S.v.theme;
+        if (plainBox) plainBox.checked = S.v.plainColors;
+        if (newSelect) newSelect.value = S.v.newMode;
         applyLayout();
         applyTimeFormat();
         showKeywordErrors();
@@ -1171,9 +1251,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         kwBox = document.createElement('textarea');
         kwBox.rows = 5;
         kwBox.style.cssText = 'width:100%;box-sizing:border-box;margin-top:4px;';
-        kwBox.value = keywordLines.join('\n');
+        kwBox.value = S.v.keywords.join('\n');
         kwBox.oninput = () => {
-            keywordLines = asLines(kwBox.value.split('\n'));
+            S.v.keywords = S.asLines(kwBox.value.split('\n'));
             saveKeywords();
         };
 
@@ -1181,10 +1261,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         wholeLabel.style.cssText = 'display:block;margin-top:4px;cursor:pointer;';
         wholeBox = document.createElement('input');
         wholeBox.type = 'checkbox';
-        wholeBox.checked = wholeWords;
+        wholeBox.checked = S.v.wholeWords;
         wholeBox.style.marginRight = '6px';
         wholeBox.onchange = () => {
-            wholeWords = wholeBox.checked;
+            S.v.wholeWords = wholeBox.checked;
             saveKeywords();
         };
         wholeLabel.append(wholeBox, 'Whole words only (plain lines, both lists)');
@@ -1204,9 +1284,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         hlBox = document.createElement('textarea');
         hlBox.rows = 4;
         hlBox.style.cssText = 'width:100%;box-sizing:border-box;margin-top:4px;';
-        hlBox.value = highlightLines.join('\n');
+        hlBox.value = S.v.highlight.join('\n');
         hlBox.oninput = () => {
-            highlightLines = asLines(hlBox.value.split('\n'));
+            S.v.highlight = S.asLines(hlBox.value.split('\n'));
             saveKeywords();
         };
         const hlHint = document.createElement('div');
@@ -1227,20 +1307,20 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
                 o.textContent = text;
                 nameSelect.appendChild(o);
             });
-        nameSelect.value = nameMode;
+        nameSelect.value = S.v.nameMode;
         nameSelect.style.marginTop = '4px';
         nameSelect.onchange = () => {
-            nameMode = nameSelect.value;
+            S.v.nameMode = nameSelect.value;
             saveLayout();
         };
         const fullLabel = document.createElement('label');
         fullLabel.style.cssText = 'display:block;margin-top:4px;cursor:pointer;';
         fullBox = document.createElement('input');
         fullBox.type = 'checkbox';
-        fullBox.checked = fullWidth;
+        fullBox.checked = S.v.fullWidth;
         fullBox.style.marginRight = '6px';
         fullBox.onchange = () => {
-            fullWidth = fullBox.checked;
+            S.v.fullWidth = fullBox.checked;
             saveLayout();
         };
         fullLabel.append(fullBox, 'Use the full page width');
@@ -1248,10 +1328,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         timeLabel.style.cssText = 'display:block;margin-top:4px;cursor:pointer;';
         timeBox = document.createElement('input');
         timeBox.type = 'checkbox';
-        timeBox.checked = time12;
+        timeBox.checked = S.v.time12;
         timeBox.style.marginRight = '6px';
         timeBox.onchange = () => {
-            time12 = timeBox.checked;
+            S.v.time12 = timeBox.checked;
             saveTime();
         };
         timeLabel.append(timeBox, 'Show times in 12-hour format (AM/PM)');
@@ -1262,11 +1342,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             o.textContent = text;
             themeSelect.appendChild(o);
         });
-        themeSelect.value = theme;
+        themeSelect.value = S.v.theme;
         themeSelect.style.cssText = 'display:block;margin-top:4px;';
         themeSelect.onchange = () => {
-            theme = themeSelect.value;
-            GM_setValue(KEY_THEME, theme);
+            S.set('theme', themeSelect.value);
             applyLayout();
         };
         nameSelect.style.display = 'block';
@@ -1274,11 +1353,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         plainLabel.style.cssText = 'display:block;margin-top:4px;cursor:pointer;';
         plainBox = document.createElement('input');
         plainBox.type = 'checkbox';
-        plainBox.checked = plainColors;
+        plainBox.checked = S.v.plainColors;
         plainBox.style.marginRight = '6px';
         plainBox.onchange = () => {
-            plainColors = plainBox.checked;
-            GM_setValue(KEY_PLAIN, plainColors);
+            S.set('plainColors', plainBox.checked);
             applyLayout();
             applyPlainColors();
         };
@@ -1295,11 +1373,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
                 o.textContent = text;
                 newSelect.appendChild(o);
             });
-        newSelect.value = newMode;
+        newSelect.value = S.v.newMode;
         newSelect.style.cssText = 'display:block;margin-top:4px;';
         newSelect.onchange = () => {
-            newMode = newSelect.value;
-            GM_setValue(KEY_NEWMODE, newMode);
+            S.set('newMode', newSelect.value);
             applyFilter();
         };
         newStatus = document.createElement('div');
@@ -1381,17 +1458,22 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
      * 2. SETTINGS
      * ===================================================================== */
 
+    // The four connection settings are one table (see Core.defineSettings); the client list is read
+    // lazily because Clients is defined further down.
+    const Connection = Core.defineSettings(GM_getValue, GM_setValue, {
+        client:   { key: 'client',   type: 'enum',   values: () => Object.keys(Clients.all), def: 'qbittorrent' },
+        url:      { key: 'url',      type: 'string', maxLength: 500, def: '' },
+        username: { key: 'username', type: 'string', maxLength: 200, def: '' },
+        password: { key: 'password', type: 'string', maxLength: 500, def: '' },
+    }, { lazy: true });
+
     const Config = {
         get() {
-            return {
-                client: GM_getValue('client', 'qbittorrent'),
-                url: GM_getValue('url', ''),
-                username: GM_getValue('username', ''),
-                password: GM_getValue('password', ''),
-            };
+            Connection.reload(); // storage is the truth: another tab may have changed it
+            return Object.assign({}, Connection.v);
         },
         set(c) {
-            ['client', 'url', 'username', 'password'].forEach(k => GM_setValue(k, c[k]));
+            ['client', 'url', 'username', 'password'].forEach(k => Connection.set(k, c[k]));
             Clients.resetAll();
         },
     };
@@ -1691,8 +1773,8 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
         // The password and the sent history are opt-in when exporting
         collect({ password, history }) {
             const cfg = Config.get();
-            const data = { client: cfg.client, url: cfg.url, username: cfg.username };
-            if (password) data.password = cfg.password;
+            const data = Connection.collect(); // client, url, username, password
+            if (!password) delete data.password; // the password is opt-in
             Object.keys(Clients.all).forEach(k => {
                 ['lastCat_', 'lastTags_'].forEach(prefix => {
                     const v = GM_getValue(prefix + k);
@@ -1730,11 +1812,9 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             let applied = 0, ignored = 0;
             for (const [key, value] of Object.entries(settings)) {
                 let ok = false;
-                if (key === 'client') ok = clients.includes(value);
-                else if (key === 'url') ok = str(value, 500);
-                else if (key === 'username') ok = str(value, 200);
-                else if (key === 'password') ok = str(value, 500);
-                else if (key.startsWith('lastCat_') && clients.includes(key.slice(8))) ok = str(value, 500);
+                const conn = Connection.importKey(key, value); // client, url, username, password
+                if (conn !== undefined) { if (conn) applied++; else ignored++; continue; }
+                if (key.startsWith('lastCat_') && clients.includes(key.slice(8))) ok = str(value, 500);
                 else if (key.startsWith('lastTags_') && clients.includes(key.slice(9))) ok = str(value, 20000) && Backup.isStringArrayJson(value);
                 else if (key === Sent.KEY) { ok = Backup.mergeSent(value); if (ok) { applied++; continue; } }
                 if (ok) { GM_setValue(key, value); applied++; } else { ignored++; }

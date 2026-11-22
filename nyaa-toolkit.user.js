@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.1.1
+// @version      1.2.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -549,6 +549,14 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         body.ncf-theme-net .ncf-panel { background:var(--n-surface); border-color:var(--n-border); border-radius:10px !important; }
         body.ncf-theme-net .ncf-panel button { background:var(--n-surface2); border-color:var(--n-border); }
         body.ncf-theme-net .ncf-panel button:hover { border-color:var(--n-accent); }
+
+        /* plain colours: the green seeders / red leechers numbers are inline styles on the site */
+        body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color: green"], body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color:green"],
+        body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color: red"], body.ncf-plain-colors.ncf-plain-colors table.torrent-list td[style*="color:red"],
+        body.ncf-plain-colors.ncf-plain-colors span[style*="color: green"], body.ncf-plain-colors.ncf-plain-colors span[style*="color:green"],
+        body.ncf-plain-colors.ncf-plain-colors span[style*="color: red"], body.ncf-plain-colors.ncf-plain-colors span[style*="color:red"] {
+            color: inherit !important; font-weight: inherit !important;
+        }
     `;
     document.head.appendChild(style);
 
@@ -582,6 +590,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const KEY_FULL = 'fullWidthPage';
     const KEY_TIME = 'time12h';
     const KEY_THEME = 'theme';
+    const KEY_PLAIN = 'plainColors';
     const THEMES = ['default', 'net'];
     const KEY_NEWMODE = 'newTorrentsMode';
     const NEW_MODES = ['off', 'highlight', 'only'];
@@ -663,7 +672,40 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         document.body.classList.toggle('ncf-fullwidth', onListing && fullWidth);
         document.body.classList.toggle('ncf-new-highlight', onListing && newMode === 'highlight');
         document.body.classList.toggle('ncf-theme-net', theme === 'net'); // whole site, not only listings
+        document.body.classList.toggle('ncf-plain-colors', plainColors);
         document.documentElement.classList.toggle('ncf-theme-root', theme === 'net');
+    }
+
+    // ---- plain colours ----
+    // nyaa colours rows and panels by class: success = trusted (green), danger = remake (red), warning (yellow).
+    // We swap that class for the neutral one, so whatever theme the site uses draws them like any other row,
+    // and remember the original in a data attribute to put it back when the option is turned off.
+    const COLOR_SWAPS = [
+        { sel: 'table.torrent-list tbody tr', colors: ['success', 'danger', 'warning'], plain: 'default', data: 'ncf-row-class' },
+        { sel: '.panel', colors: ['panel-success', 'panel-danger', 'panel-warning'], plain: 'panel-default', data: 'ncf-panel-class' },
+    ];
+    function applyPlainColors() {
+        for (const sw of COLOR_SWAPS) {
+            if (plainColors) {
+                document.querySelectorAll(sw.sel).forEach(el => {
+                    if (el.hasAttribute('data-' + sw.data)) return;
+                    const c = sw.colors.find(x => el.classList.contains(x));
+                    if (!c) return;
+                    const added = !el.classList.contains(sw.plain);
+                    el.classList.remove(c);
+                    if (added) el.classList.add(sw.plain);
+                    el.setAttribute('data-' + sw.data, c + (added ? '+' : ''));
+                });
+            } else {
+                document.querySelectorAll('[data-' + sw.data + ']').forEach(el => {
+                    const v = el.getAttribute('data-' + sw.data);
+                    const added = v.endsWith('+');
+                    if (added) el.classList.remove(sw.plain);
+                    el.classList.add(added ? v.slice(0, -1) : v);
+                    el.removeAttribute('data-' + sw.data);
+                });
+            }
+        }
     }
 
     function saveLayout() {
@@ -678,6 +720,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     let time12 = GM_getValue(KEY_TIME, false) === true;
     let theme = GM_getValue(KEY_THEME, 'default');
     if (!THEMES.includes(theme)) theme = 'default';
+    let plainColors = GM_getValue(KEY_PLAIN, true) !== false; // remove nyaa's own green/red/yellow colours (on by default)
     const TIME_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(:\d{2})?( UTC)?$/;
     const TIME12_RE = /^\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}(:\d{2})? (AM|PM)( UTC)?$/;
 
@@ -837,6 +880,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         ensurePanel();
         applyLayout();
         applyTimeFormat();
+        applyPlainColors();
         const rows = [...document.querySelectorAll('table.torrent-list tbody tr')];
         const ids = rows.map(rowId);
         const known = ids.filter(id => id !== null);
@@ -882,7 +926,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     function collectSettings() {
         const data = {
             [KEY_KEYWORDS]: keywordLines, [KEY_WHOLE]: wholeWords, [KEY_DISABLED]: disabled,
-            [KEY_NAMES]: nameMode, [KEY_FULL]: fullWidth, [KEY_TIME]: time12, [KEY_NEWMODE]: newMode, [KEY_THEME]: theme,
+            [KEY_NAMES]: nameMode, [KEY_FULL]: fullWidth, [KEY_TIME]: time12, [KEY_NEWMODE]: newMode, [KEY_THEME]: theme, [KEY_PLAIN]: plainColors,
         };
         for (const h of KNOWN_HOSTS) { // keep the other site's choices too
             const key = 'disabledCats:' + h;
@@ -918,6 +962,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             } else if (key === KEY_THEME) {
                 ok = THEMES.includes(value);
                 if (ok) { theme = value; GM_setValue(KEY_THEME, value); }
+            } else if (key === KEY_PLAIN) {
+                ok = typeof value === 'boolean';
+                if (ok) { plainColors = value; GM_setValue(KEY_PLAIN, value); }
             } else if (key === KEY_NEWMODE) {
                 ok = NEW_MODES.includes(value);
                 if (ok) { newMode = value; GM_setValue(KEY_NEWMODE, value); }
@@ -946,6 +993,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     let nameSelect = null;
     let fullBox = null;
     let timeBox = null;
+    let plainBox = null;
     let themeSelect = null;
     let newSelect = null;
     let newStatus = null;
@@ -968,6 +1016,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         if (fullBox) fullBox.checked = fullWidth;
         if (timeBox) timeBox.checked = time12;
         if (themeSelect) themeSelect.value = theme;
+        if (plainBox) plainBox.checked = plainColors;
         if (newSelect) newSelect.value = newMode;
         applyLayout();
         applyTimeFormat();
@@ -1017,13 +1066,22 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         panel = document.createElement('div');
         panel.className = 'ncf-panel';
         panel.style.cssText =
-            'position:fixed;bottom:12px;right:12px;z-index:9999;padding:4px 6px;' +
+            'position:fixed;bottom:12px;right:12px;z-index:9999;padding:4px 6px;display:flex;align-items:center;' +
             'border-radius:6px;font:12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5);';
         seenQuick = document.createElement('button');
         seenQuick.className = 'ncf-seen-quick';
         seenQuick.title = 'Treat everything on the site so far as seen; only torrents uploaded after this get the green mark';
         seenQuick.onclick = () => markAllSeen();
-        panel.appendChild(seenQuick);
+        // the gear is attached to the left of "Mark seen" and opens the settings window (same as Alt+M)
+        const gearBtn = document.createElement('button');
+        gearBtn.className = 'ncf-gear';
+        gearBtn.textContent = '\u2699';
+        gearBtn.title = 'Nyaa Toolkit settings (Alt+M)';
+        gearBtn.setAttribute('aria-label', 'Nyaa Toolkit settings');
+        gearBtn.style.cssText = 'border-top-right-radius:0;border-bottom-right-radius:0;margin-right:-1px;padding:2px 7px;';
+        gearBtn.onclick = () => Core.settings.open();
+        seenQuick.style.cssText = 'border-top-left-radius:0;border-bottom-left-radius:0;';
+        panel.append(gearBtn, seenQuick);
         updateSeenQuick(lastNewCount);
         document.body.appendChild(panel);
     }
@@ -1144,7 +1202,20 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             applyLayout();
         };
         nameSelect.style.display = 'block';
-        content.append(layoutLabel, nameSelect, fullLabel, timeLabel, themeSelect);
+        const plainLabel = document.createElement('label');
+        plainLabel.style.cssText = 'display:block;margin-top:4px;cursor:pointer;';
+        plainBox = document.createElement('input');
+        plainBox.type = 'checkbox';
+        plainBox.checked = plainColors;
+        plainBox.style.marginRight = '6px';
+        plainBox.onchange = () => {
+            plainColors = plainBox.checked;
+            GM_setValue(KEY_PLAIN, plainColors);
+            applyLayout();
+            applyPlainColors();
+        };
+        plainLabel.append(plainBox, "Remove nyaa's own colors (green trusted / red remake rows and panels, green seeders and red leechers)");
+        content.append(layoutLabel, nameSelect, fullLabel, timeLabel, plainLabel, themeSelect);
 
         // new since the last visit
         const newLabel = heading('New torrents:');
@@ -1173,7 +1244,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
         // the controls disappear with the window: forget them so nothing writes into detached elements
         return () => {
-            list = kwBox = wholeBox = kwError = nameSelect = fullBox = timeBox = themeSelect = newSelect = newStatus = null;
+            list = kwBox = wholeBox = kwError = nameSelect = fullBox = timeBox = plainBox = themeSelect = newSelect = newStatus = null;
         };
     }
 

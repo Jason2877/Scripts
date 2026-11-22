@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.2.7
+// @version      1.3.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -411,6 +411,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const style = document.createElement('style');
     style.textContent = `
         tr.ncf-hidden { display: none !important; }
+        /* highlight list: a green wash drawn as an image layer, so it sits on top of any row background */
+        table.torrent-list > tbody > tr.ncf-hl > td { background-image: linear-gradient(rgba(63,185,80,.22), rgba(63,185,80,.22)) !important; }
         .ncf-panel { background:#22262a; color:#e4e6e8; border:1px solid #4a5158; color-scheme:dark; }
         .ncf-panel button, .ncf-panel textarea { background:#14171a; color:#e4e6e8; border:1px solid #4a5158; border-radius:4px; }
         .ncf-panel button { background:#323840; cursor:pointer; padding:2px 8px; }
@@ -604,6 +606,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     const KEY_DISABLED = 'disabledCats:' + HOST; // ids are per-site, so the setting is too
     const KEY_KEYWORDS = 'hiddenKeywords';
     const KEY_WHOLE = 'keywordWholeWords';
+    const KEY_HL = 'highlightKeywords';
     const KEY_NAMES = 'nameMode';
     const KEY_FULL = 'fullWidthPage';
     const KEY_TIME = 'time12h';
@@ -664,11 +667,21 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     let matchers = [];
     let badLines = [];
 
+    // A second list with the same rules: rows whose title matches are tinted green instead of hidden.
+    let highlightLines = asLines(GM_getValue(KEY_HL, []));
+    let hlMatchers = [];
+    let hlBadLines = [];
+
     function compileKeywords() {
         matchers = [];
         badLines = [];
         for (const line of keywordLines) {
             try { matchers.push(compileLine(line)); } catch (e) { badLines.push(line); }
+        }
+        hlMatchers = [];
+        hlBadLines = [];
+        for (const line of highlightLines) {
+            try { hlMatchers.push(compileLine(line)); } catch (e) { hlBadLines.push(line); }
         }
     }
     compileKeywords();
@@ -919,6 +932,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             const hiddenByNew = newMode === 'only' && ids[i] !== null && !isNew;
             if (isNew && !hiddenByCat && !hiddenByKeyword) newCount++;
             row.classList.toggle('ncf-new', isNew);
+            row.classList.toggle('ncf-hl', hlMatchers.length > 0 && hlMatchers.some(re => re.test(title)));
             row.classList.toggle('ncf-hidden', hiddenByCat || hiddenByKeyword || hiddenByNew);
         });
         lastNewCount = newCount;
@@ -932,6 +946,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     function saveKeywords() {
         GM_setValue(KEY_KEYWORDS, keywordLines);
+        GM_setValue(KEY_HL, highlightLines);
         GM_setValue(KEY_WHOLE, wholeWords);
         compileKeywords();
         showKeywordErrors();
@@ -943,7 +958,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     function collectSettings() {
         const data = {
-            [KEY_KEYWORDS]: keywordLines, [KEY_WHOLE]: wholeWords, [KEY_DISABLED]: disabled,
+            [KEY_KEYWORDS]: keywordLines, [KEY_HL]: highlightLines, [KEY_WHOLE]: wholeWords, [KEY_DISABLED]: disabled,
             [KEY_NAMES]: nameMode, [KEY_FULL]: fullWidth, [KEY_TIME]: time12, [KEY_NEWMODE]: newMode, [KEY_THEME]: theme, [KEY_PLAIN]: plainColors,
         };
         for (const h of KNOWN_HOSTS) { // keep the other site's choices too
@@ -965,6 +980,9 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             if (key === KEY_KEYWORDS) {
                 ok = Array.isArray(value) && value.length <= 1000 && value.every(s => typeof s === 'string' && s.length <= 500);
                 if (ok) { keywordLines = asLines(value); GM_setValue(KEY_KEYWORDS, keywordLines); }
+            } else if (key === KEY_HL) {
+                ok = Array.isArray(value) && value.length <= 1000 && value.every(s => typeof s === 'string' && s.length <= 500);
+                if (ok) { highlightLines = asLines(value); GM_setValue(KEY_HL, highlightLines); }
             } else if (key === KEY_WHOLE) {
                 ok = typeof value === 'boolean';
                 if (ok) { wholeWords = value; GM_setValue(KEY_WHOLE, value); }
@@ -1007,6 +1025,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     let kwBox = null;
     let wholeBox = null;
     let kwError = null;
+    let hlBox = null;
+    let hlError = null;
     let backupMsg = null;
     let nameSelect = null;
     let fullBox = null;
@@ -1024,11 +1044,13 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     function showKeywordErrors() {
         if (kwError) kwError.textContent = badLines.length ? 'Ignored invalid regex: ' + badLines.join('  ') : '';
+        if (hlError) hlError.textContent = hlBadLines.length ? 'Ignored invalid regex: ' + hlBadLines.join('  ') : '';
     }
 
     // Push the in-memory state back into the panel controls (after an import)
     function syncPanel() {
         if (kwBox) kwBox.value = keywordLines.join('\n');
+        if (hlBox) hlBox.value = highlightLines.join('\n');
         if (wholeBox) wholeBox.checked = wholeWords;
         if (nameSelect) nameSelect.value = nameMode;
         if (fullBox) fullBox.checked = fullWidth;
@@ -1155,7 +1177,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             wholeWords = wholeBox.checked;
             saveKeywords();
         };
-        wholeLabel.append(wholeBox, 'Whole words only (plain lines)');
+        wholeLabel.append(wholeBox, 'Whole words only (plain lines, both lists)');
 
         const hint = document.createElement('div');
         hint.className = 'ncf-note';
@@ -1166,6 +1188,24 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         showKeywordErrors();
 
         content.append(kwLabel, kwBox, wholeLabel, hint, kwError);
+
+        // highlight list: same rules as above, but matching rows are tinted green instead of hidden
+        const hlLabel = heading('Highlight titles matching in green (one per line):');
+        hlBox = document.createElement('textarea');
+        hlBox.rows = 4;
+        hlBox.style.cssText = 'width:100%;box-sizing:border-box;margin-top:4px;';
+        hlBox.value = highlightLines.join('\n');
+        hlBox.oninput = () => {
+            highlightLines = asLines(hlBox.value.split('\n'));
+            saveKeywords();
+        };
+        const hlHint = document.createElement('div');
+        hlHint.className = 'ncf-note';
+        hlHint.textContent = 'Same rules as the hide list. A title that matches both lists is hidden.';
+        hlError = document.createElement('div');
+        hlError.className = 'ncf-error';
+        showKeywordErrors();
+        content.append(hlLabel, hlBox, hlHint, hlError);
 
         // layout
         const layoutLabel = heading('Display:');
@@ -1262,7 +1302,7 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
         // the controls disappear with the window: forget them so nothing writes into detached elements
         return () => {
-            list = kwBox = wholeBox = kwError = nameSelect = fullBox = timeBox = plainBox = themeSelect = newSelect = newStatus = null;
+            list = kwBox = wholeBox = kwError = hlBox = hlError = nameSelect = fullBox = timeBox = plainBox = themeSelect = newSelect = newStatus = null;
         };
     }
 

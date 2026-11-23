@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.3
+// @version      1.6.4
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1173,33 +1173,40 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
     // The gear (settings) and the "Mark seen" shortcut, placed in nyaa's top bar just left of the search
     // controls. Mark seen only means something on a torrent list, so other pages get the gear alone.
     // Everything else is in the settings window (Alt+M, "Filter & display" tab).
-    // If the top bar's search form cannot be found, a small floating pill at the bottom right is used instead.
+    // There is no fallback position: if the top bar is not showing yet (its styles can still be loading when this
+    // script runs) we wait for it, and if it never shows up a warning is written to the browser console.
     // nyaa has two search forms in the bar (one for narrow screens, hidden on a wide one): use the one that is showing
     const navForm = () => [...document.querySelectorAll('.navbar form.navbar-form')].find(f => f.getClientRects().length > 0) || null;
 
-    function placePanel() {
-        const form = navForm();
-        if (form && form.parentNode) {
-            panel.classList.add('ncf-in-nav');
-            panel.style.cssText = '';
-            // keep the search form exactly where it was: bootstrap's margin rules depend on what follows it
-            if (!form.dataset.ncfMargin) { form.dataset.ncfMargin = '1'; form.style.marginRight = getComputedStyle(form).marginRight; }
-            form.after(panel); // floated right, so it ends up on the left of the (also right-floated) search form
-        } else {
-            panel.classList.remove('ncf-in-nav');
-            panel.style.cssText =
-                'position:fixed;bottom:12px;right:12px;z-index:9999;padding:4px 6px;display:flex;align-items:center;' +
-                'border-radius:6px;font:12px sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5);';
-            document.body.appendChild(panel);
-        }
+    function placePanel(form) {
+        panel.classList.add('ncf-in-nav');
+        // keep the search form exactly where it was: bootstrap's margin rules depend on what follows it
+        if (!form.dataset.ncfMargin) { form.dataset.ncfMargin = '1'; form.style.marginRight = getComputedStyle(form).marginRight; }
+        form.after(panel); // floated right, so it ends up on the left of the (also right-floated) search form
+    }
+
+    // Wait (up to 8 s) for the top bar's search form to be showing, then build the buttons
+    let waitingForBar = false;
+    function waitForBar() {
+        if (waitingForBar) return;
+        waitingForBar = true;
+        const started = Date.now();
+        const tick = () => {
+            if (navForm()) { waitingForBar = false; ensurePanel(); return; }
+            if (Date.now() - started > 8000) {
+                console.warn('[Nyaa Toolkit] could not find the search form in the top bar, so the gear and Mark seen buttons are not shown. Settings still open with Alt+M.');
+                return; // a later page change will look again
+            }
+            setTimeout(tick, 150);
+        };
+        tick();
     }
 
     function ensurePanel() {
+        const form = navForm();
+        if (!form) { waitForBar(); return; }
         if (panel) {
-            // (re)place it if it was dropped, or if it is still the fallback pill and the top bar has since become available
-            // (at document-end the bar's styles may not have been applied yet, so its search form can look hidden for a moment)
-            const f = navForm();
-            if (!panel.isConnected || (f && (!panel.classList.contains('ncf-in-nav') || panel.previousElementSibling !== f))) placePanel();
+            if (!panel.isConnected || panel.previousElementSibling !== form) placePanel(form); // dropped, or the bar was rebuilt
             return;
         }
         const onListing = !!document.querySelector('table.torrent-list');
@@ -1228,13 +1235,8 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
             gearBtn.classList.add('ncf-alone');
             panel.append(gearBtn);
         }
-        placePanel();
+        placePanel(form);
         updateSeenQuick(lastNewCount);
-        // look again once the page has finished loading, in case the top bar was not showing yet
-        if (!panel.classList.contains('ncf-in-nav')) {
-            window.addEventListener('load', ensurePanel);
-            [200, 600, 1500, 3000].forEach(ms => setTimeout(ensurePanel, ms));
-        }
     }
 
     // The "Filter & display" tab of the settings window

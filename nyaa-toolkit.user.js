@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.2
+// @version      1.6.3
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1196,7 +1196,10 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
     function ensurePanel() {
         if (panel) {
-            if (!panel.isConnected) placePanel();
+            // (re)place it if it was dropped, or if it is still the fallback pill and the top bar has since become available
+            // (at document-end the bar's styles may not have been applied yet, so its search form can look hidden for a moment)
+            const f = navForm();
+            if (!panel.isConnected || (f && (!panel.classList.contains('ncf-in-nav') || panel.previousElementSibling !== f))) placePanel();
             return;
         }
         const onListing = !!document.querySelector('table.torrent-list');
@@ -1227,6 +1230,11 @@ Modules.filter = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
         }
         placePanel();
         updateSeenQuick(lastNewCount);
+        // look again once the page has finished loading, in case the top bar was not showing yet
+        if (!panel.classList.contains('ncf-in-nav')) {
+            window.addEventListener('load', ensurePanel);
+            [200, 600, 1500, 3000].forEach(ms => setTimeout(ensurePanel, ms));
+        }
     }
 
     // The "Filter & display" tab of the settings window

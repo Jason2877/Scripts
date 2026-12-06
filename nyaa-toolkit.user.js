@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.7
+// @version      1.6.8
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -189,8 +189,6 @@ coreStyle.textContent += `
 .nt-foot{display:flex;flex-direction:column;align-items:flex-start;gap:.45em}
 .nt-foot .nt-or{display:none}
 a.nat-wide{cursor:pointer;white-space:nowrap}
-a.nat-wide .nat-icow{display:inline-block;width:1.2857em;text-align:center}
-a.nat-wide .nat-ico{display:inline-block;box-sizing:border-box;padding:0 .04em;border:1.25px solid currentColor;border-radius:.25em;font-size:.6em;font-weight:700;line-height:1.35;letter-spacing:0;vertical-align:.12em}
 .nt-overlay{
 position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:center;justify-content:center}
 .nt-dialog{${PALETTE}background:var(--n-surface);color:var(--n-text);border:1px solid var(--n-border);border-radius:10px;width:min(1000px,95vw);height:min(86vh,840px);display:flex;flex-direction:column;font:14px sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.6);color-scheme:dark}
@@ -2402,22 +2400,19 @@ Modules.at = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener
   }
 
   // wide = the labelled version for the torrent page: looks like the "Download Torrent" / "Magnet" /
-  // "Send to client" links (normal weight, same blue) with a small AT icon in front
+  // "Send to client" links (normal weight, same blue) with a magnifier icon in front
   function makeButton(nyaaId, getTitle, hash, label, cachedLink, wide) {
     const a = document.createElement('a');
     a.className = wide ? BTN + ' nat-wide' : BTN;
     a.dataset.label = label;
     if (wide) {
-      const icow = document.createElement('span');
-      icow.className = 'nat-icow';
-      const ico = document.createElement('span');
-      ico.className = 'nat-ico';
-      ico.textContent = 'AT';
-      icow.append(ico);
+      // nyaa's own icon font, like the Download / Magnet / Send icons, so it always matches them
+      const ico = document.createElement('i');
+      ico.className = 'fa fa-fw fa-search';
       const txt = document.createElement('span');
       txt.className = 'nat-label';
       txt.textContent = label;
-      a.append(icow, txt);
+      a.append(ico, txt);
       a.style.cssText = 'cursor:pointer;';
     } else {
       a.textContent = label;

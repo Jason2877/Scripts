@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.5
+// @version      1.6.6
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -162,6 +162,20 @@ Core.tidyLinkCell = function (td) {
     });
 };
 
+// Torrent page footer ("Download Torrent or Magnet" + our links): one link per row instead of one long crowded line
+Core.tidyDetailFooter = function (footer) {
+    if (!footer || footer.classList.contains('nt-foot')) return;
+    footer.classList.add('nt-foot');
+    Array.from(footer.childNodes).forEach(n => {
+        if (n.nodeType === 3 && n.nodeValue.trim().toLowerCase() === 'or') {
+            const span = document.createElement('span');
+            span.className = 'nt-or';
+            span.textContent = n.nodeValue;
+            n.replaceWith(span);
+        }
+    });
+};
+
 const coreStyle = document.createElement('style');
 coreStyle.textContent =
     '.nt-toast{' + PALETTE + 'position:fixed;top:12px;right:12px;z-index:2147483647;padding:8px 14px;border-radius:8px;' +
@@ -172,8 +186,11 @@ coreStyle.textContent += `
 .nt-links{white-space:nowrap}
 .nt-links>a{display:inline-block;box-sizing:border-box;width:1.4em;margin:0 !important;padding:0 !important;text-align:center;vertical-align:middle;line-height:1.5}
 .nt-links>a.nat-btn{font-size:1em;letter-spacing:-.5px;white-space:nowrap;overflow:visible}
+.nt-foot{display:flex;flex-direction:column;align-items:flex-start;gap:.45em}
+.nt-foot .nt-or{display:none}
 a.nat-wide{cursor:pointer;white-space:nowrap}
-a.nat-wide .nat-ico{display:inline-block;box-sizing:border-box;margin-right:.35em;padding:0 .22em;border:1.5px solid currentColor;border-radius:.25em;font-size:.68em;font-weight:700;line-height:1.25;letter-spacing:0;vertical-align:.12em}
+a.nat-wide .nat-icow{display:inline-block;width:1.2857em;text-align:center}
+a.nat-wide .nat-ico{display:inline-block;box-sizing:border-box;padding:0 .13em;border:1.5px solid currentColor;border-radius:.25em;font-size:.6em;font-weight:700;line-height:1.35;letter-spacing:0;vertical-align:.12em}
 .nt-overlay{
 position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:center;justify-content:center}
 .nt-dialog{${PALETTE}background:var(--n-surface);color:var(--n-text);border:1px solid var(--n-border);border-radius:10px;width:min(1000px,95vw);height:min(86vh,840px);display:flex;flex-direction:column;font:14px sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.6);color-scheme:dark}
@@ -2155,10 +2172,10 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             const c = Clients.all[entry.c];
             a.title = 'Already sent to ' + (c ? c.name : 'your client') + ' on ' + new Date(entry.t).toLocaleString() +
                 ' – click to send again.\n' + SEND_HINT;
-            if (label) label.textContent = ' Sent – send again';
+            if (label) label.textContent = 'Sent – send again';
         } else {
             a.title = SEND_HINT;
-            if (label) label.textContent = ' Send to client';
+            if (label) label.textContent = 'Send to client';
         }
     }
 
@@ -2207,6 +2224,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             }, true, sent);
             footerMag.insertAdjacentElement('afterend', link);
             footerMag.insertAdjacentText('afterend', ' ');
+            Core.tidyDetailFooter(footerMag.parentElement);
         }
     }
 
@@ -2390,13 +2408,16 @@ Modules.at = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener
     a.className = wide ? BTN + ' nat-wide' : BTN;
     a.dataset.label = label;
     if (wide) {
+      const icow = document.createElement('span');
+      icow.className = 'nat-icow';
       const ico = document.createElement('span');
       ico.className = 'nat-ico';
       ico.textContent = 'AT';
+      icow.append(ico);
       const txt = document.createElement('span');
       txt.className = 'nat-label';
       txt.textContent = label;
-      a.append(ico, txt);
+      a.append(icow, txt);
       a.style.cssText = 'cursor:pointer;';
     } else {
       a.textContent = label;
@@ -2452,7 +2473,7 @@ Modules.at = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListener
         const anchor = footerMag.parentElement.querySelector('.nsc-send') || footerMag;
         const btn = makeButton(m[1], viewTitle, hashFrom(document), 'AnimeTosho', cached(m[1]), true);
         anchor.insertAdjacentElement('afterend', btn);
-        btn.insertAdjacentText('beforebegin', ' '); // same one-space gap as between the other links
+        Core.tidyDetailFooter(footerMag.parentElement);
       }
     }
   }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.6
+// @version      1.6.7
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -190,7 +190,7 @@ coreStyle.textContent += `
 .nt-foot .nt-or{display:none}
 a.nat-wide{cursor:pointer;white-space:nowrap}
 a.nat-wide .nat-icow{display:inline-block;width:1.2857em;text-align:center}
-a.nat-wide .nat-ico{display:inline-block;box-sizing:border-box;padding:0 .13em;border:1.5px solid currentColor;border-radius:.25em;font-size:.6em;font-weight:700;line-height:1.35;letter-spacing:0;vertical-align:.12em}
+a.nat-wide .nat-ico{display:inline-block;box-sizing:border-box;padding:0 .04em;border:1.25px solid currentColor;border-radius:.25em;font-size:.6em;font-weight:700;line-height:1.35;letter-spacing:0;vertical-align:.12em}
 .nt-overlay{
 position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483646;display:flex;align-items:center;justify-content:center}
 .nt-dialog{${PALETTE}background:var(--n-surface);color:var(--n-text);border:1px solid var(--n-border);border-radius:10px;width:min(1000px,95vw);height:min(86vh,840px);display:flex;flex-direction:column;font:14px sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.6);color-scheme:dark}

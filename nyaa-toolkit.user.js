@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.6.8
+// @version      1.7.0
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -62,6 +62,7 @@ const MODULE_LIST = [
     ['filter', 'Category filter'],
     ['send', 'Send to client'],
     ['at', 'AnimeTosho link'],
+    ['mangabaka', 'MangaBaka link'],
     ['titles', 'English titles'],
 ];
 const isEnabled = name => _get('core.enabled.' + name, true) !== false;
@@ -457,6 +458,7 @@ Core.h = h;
         filter: 'Category filter: hide categories and keywords, mark new torrents, show full names, 12-hour times, dark theme',
         send: 'Send to client: a send icon on every torrent for qBittorrent, Transmission or Deluge',
         at: 'AnimeTosho link: an AT button on every torrent',
+        mangabaka: 'MangaBaka link: a search link on English-translated manga pages',
         titles: 'English titles: replace romaji names with English ones from AniList',
     };
     const HOTKEYS = [
@@ -3931,6 +3933,56 @@ Modules.titles = function (Core, GM_getValue, GM_setValue, GM_addValueChangeList
 
 
 /* =====================================================================
+ * MANGABAKA LINK – a "MangaBaka" search link on English-translated manga pages
+ * ===================================================================== */
+
+Modules.mangabaka = function (Core) {
+  const m = location.pathname.match(/^\/view\/(\d+)/);
+  if (!m) return;
+
+  // only Literature - English-translated (category 3_1); the page links to its category as /?c=3_1
+  if (!document.querySelector('.panel-body a[href*="c=3_1"]')) return;
+
+  // Torrent names look like "[Group] Title - Vol 01-12 (Digital) [Group]": keep just the series title
+  function cleanTitle(raw) {
+    let t = ' ' + raw.replace(/\s*::\s*Nyaa\s*$/i, '').replace(/_/g, ' ') + ' ';
+    t = t.replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, ' ');                // [group] (Digital) (2020) {tags}
+    t = t.replace(/\s(?:v(?:ol(?:ume)?s?)?\.?\s*\d|ch(?:apter)?s?\.?\s*\d|c\d{2,}|#\s*\d|\d{1,4}\s*[-\u2013]\s*\d{1,4}\b|v\d).*$/i, ' '); // volume / chapter markers and everything after
+    t = t.replace(/\s[-\u2013]\s.*$/, ' ');                                 // " - subtitle or number"
+    t = t.replace(/\s(?:complete|digital|ongoing|oneshot|one-shot)\s*$/i, ' ');
+    t = t.replace(/\s+/g, ' ').trim().replace(/^[\s\-\u2013.,:;_]+|[\s\-\u2013.,:;_]+$/g, '');
+    return t;
+  }
+  Core.cleanMangaTitle = cleanTitle; // (kept reachable for testing)
+
+  const raw = document.title.replace(/\s*::\s*Nyaa\s*$/i, '').trim() ||
+    (document.querySelector('.panel-title') || {}).textContent || '';
+  const title = cleanTitle(raw) || raw.replace(/\[[^\]]*\]/g, '').trim();
+  if (!title) return;
+
+  const footerMag = document.querySelector('.panel-footer a[href^="magnet:"]');
+  if (!footerMag) return;
+  const footer = footerMag.parentElement;
+  if (footer.querySelector('.nmb-link')) return;
+
+  const a = document.createElement('a');
+  a.className = 'nmb-link';
+  a.href = 'https://mangabaka.org/search?q=' + encodeURIComponent(title);
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.title = 'Search MangaBaka for "' + title + '"';
+  const ico = document.createElement('i');
+  ico.className = 'fa fa-fw fa-book';
+  a.append(ico, document.createTextNode('MangaBaka'));
+
+  // after the last of our links (send, AnimeTosho), else after Magnet
+  const last = [...footer.querySelectorAll('.nsc-send, .nat-btn')].pop() || footerMag;
+  last.insertAdjacentElement('afterend', a);
+  Core.tidyDetailFooter(footer);
+};
+
+
+/* =====================================================================
  * RUNNER
  * ===================================================================== */
 
@@ -3939,8 +3991,8 @@ GM_registerMenuCommand('Nyaa Toolkit: export backup (all features)', () => Core.
 GM_registerMenuCommand('Nyaa Toolkit: import backup', () => Core.backup.importAny());
 
 // Order matters: the filter hides rows first, "send" adds its links before "at" looks for them,
-// "titles" goes last because it waits for the page to settle.
-[['filter', 'cf.'], ['send', 'send.'], ['at', 'at.'], ['titles', 'titles.']].forEach(([name, ns]) => {
+// "mangabaka" adds its link after those, "titles" goes last because it waits for the page to settle.
+[['filter', 'cf.'], ['send', 'send.'], ['at', 'at.'], ['mangabaka', 'mb.'], ['titles', 'titles.']].forEach(([name, ns]) => {
     if (!isEnabled(name)) return;
     const get = (k, d) => _get(ns + k, d);
     const set = (k, v) => _set(ns + k, v);

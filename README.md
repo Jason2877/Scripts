@@ -10,6 +10,7 @@ scripts, and each feature can be switched off separately.
 | Filter | Hide categories and keywords, a green highlight keyword list, "new" marks since you last pressed Mark seen, name/width layout, 12-hour times, plain colors, dark theme |
 | Send to client | A link on each torrent that sends it to qBittorrent, Transmission or Deluge |
 | AnimeTosho | An AT link next to each torrent that opens the matching AnimeTosho entry |
+| MangaBaka | On English-translated manga pages, a MangaBaka link that searches by the series title (group tags, volume numbers and "(Digital)" are stripped from the torrent name) |
 | English titles | Shows English titles on listings (AniList lookup, your own translations, text fixes) |
 
 ## Install

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.4
+// @version      1.3.5
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.4'; // keep in step with @version
+  const VERSION = '1.3.5'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -313,14 +313,30 @@
   // The site's own pre-check (daily limit etc.), repeated so its rules still apply.
   // Same-site checks are sent from inside the page, exactly as the site's own button does (its cookies, origin and
   // headers). Resolves {status, text}, or null if the page could not do it, and then the userscript request is used.
-  function pageRequest(check) {
+  async function pageRequest(check) {
+    try { if (new URL(check.url, location.href).origin !== location.origin) return null; } catch (e) { return null; }
+    const post = check.method === 'POST';
+    const opts = { method: check.method, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+    if (post) { opts.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'; opts.body = check.data; }
+    const done = async (p, via) => { const r = await p; const t = await r.text(); return { status: r.status, text: t, via }; };
+    // 1. the page's own fetch (Firefox: options are copied into the page)
+    try {
+      if (typeof cloneInto === 'function') return await done(unsafeWindow.fetch(check.url, cloneInto(opts, unsafeWindow)), 'the page');
+    } catch (e) { /* next way */ }
+    // 2. fetch from the script's own window, which Firefox sends with the site's cookies
+    try { return await done(fetch(check.url, opts), 'the script window'); } catch (e) { /* next way */ }
+    // 3. a small script run inside the page (blocked by some sites' security rules)
+    return pageRequestInjected(check);
+  }
+
+  function pageRequestInjected(check) {
     return new Promise(resolve => {
       try {
         if (new URL(check.url, location.href).origin !== location.origin) return resolve(null);
         const key = 'snzr' + Math.random().toString(36).slice(2);
         let done = false;
         const finish = v => { if (!done) { done = true; document.removeEventListener(key, onEv); resolve(v); } };
-        const onEv = ev => { try { finish(JSON.parse(ev.detail)); } catch (e) { finish(null); } };
+        const onEv = ev => { try { const o = JSON.parse(ev.detail); if (o) o.via = 'the page (script)'; finish(o); } catch (e) { finish(null); } };
         document.addEventListener(key, onEv);
         const post = check.method === 'POST';
         const opts = { method: check.method, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
@@ -339,16 +355,17 @@
     const post = check.method === 'POST';
     const viaPage = await pageRequest(check);
     if (viaPage) {
-      if (viaPage.status < 200 || viaPage.status >= 300) throw new Error('The site check failed: HTTP ' + viaPage.status + (String(viaPage.text || '').trim() ? ' (it said "' + String(viaPage.text).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
+      const how = ' [sent from ' + viaPage.via + ']';
+      if (viaPage.status < 200 || viaPage.status >= 300) throw new Error('The site check failed: HTTP ' + viaPage.status + how + (String(viaPage.text || '').trim() ? ' (it said "' + String(viaPage.text).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
       const reply = String(viaPage.text).trim();
-      if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '").');
+      if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '")' + how + '.');
       return;
     }
     // look like the page's own request: same origin and referer, as the site's script would send
     const headers = { 'X-Requested-With': 'XMLHttpRequest', 'Origin': location.origin, 'Referer': location.href };
     if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
     const r = await request({ method: check.method, url: check.url, headers, data: post ? check.data : undefined, responseType: 'text' });
-    if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + (String(r.responseText || '').trim() ? ' (it said "' + String(r.responseText).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
+    if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + ' [sent from the userscript]' + (String(r.responseText || '').trim() ? ' (it said "' + String(r.responseText).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
     const reply = String(r.responseText).trim();
     if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '").');
   }

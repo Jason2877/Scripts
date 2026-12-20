@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.1
+// @version      1.3.2
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.1'; // keep in step with @version
+  const VERSION = '1.3.2'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -245,7 +245,7 @@
 
   async function fetchNzb(url, fallbackName) {
     let r;
-    try { r = await request({ method: 'GET', url, responseType: 'arraybuffer' }); }
+    try { r = await request({ method: 'GET', url, headers: { 'Referer': location.href }, responseType: 'arraybuffer' }); }
     catch (e) { throw new Error('Could not download the NZB from the site (' + e.message.toLowerCase() + ').'); }
     if (r.status < 200 || r.status >= 300) throw new Error('Download failed: HTTP ' + r.status + '.');
     const bytes = new Uint8Array(r.response);
@@ -292,10 +292,11 @@
   // The site's own pre-check (daily limit etc.), repeated so its rules still apply.
   async function runCheck(check) {
     const post = check.method === 'POST';
-    const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+    // look like the page's own request: same origin and referer, as the site's script would send
+    const headers = { 'X-Requested-With': 'XMLHttpRequest', 'Origin': location.origin, 'Referer': location.href };
     if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
     const r = await request({ method: check.method, url: check.url, headers, data: post ? check.data : undefined, responseType: 'text' });
-    if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + '.');
+    if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + (String(r.responseText || '').trim() ? ' (it said "' + String(r.responseText).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
     const reply = String(r.responseText).trim();
     if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '").');
   }

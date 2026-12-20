@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.0.2
+// @version      1.1.0
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -14,6 +14,7 @@
 // @grant        GM_setValue
 // @grant        GM_addStyle
 // @grant        GM_registerMenuCommand
+// @grant        unsafeWindow
 // @connect      *
 // ==/UserScript==
 
@@ -29,7 +30,11 @@
  *   SABnzbd address, API key, category, the list of sites, and an optional extra link pattern.
  *   "Send NZB: use on <this site>" in the same menu adds the current site to the list.
  *
- * BYPASS: Shift+click (or Ctrl/Alt/middle click) a link to download it normally.
+ * BUTTON RULES: some sites have no NZB link, only a button whose onclick runs the site's own JavaScript. A rule
+ * tells the script how to turn that button into a download address (see the README). A rule can also
+ * repeat the site's own pre-check request, so the site's limits are still applied.
+ *
+ * BYPASS: Shift+click (or Ctrl/Alt/middle click) a link or button to use the site normally.
  *
  * A send only counts when SABnzbd replies status true with a job ID.
  * A duplicate that SABnzbd discards has no job ID and is shown as a failure.
@@ -49,6 +54,7 @@
     category: '',
     sites: ['animetosho.org'],
     extraPattern: '',
+    rules: [],
   };
 
   // ---------- settings ----------
@@ -80,13 +86,14 @@
     cfg.apiKey = String(cfg.apiKey || '').trim();
     cfg.category = String(cfg.category || '').trim();
     cfg.extraPattern = String(cfg.extraPattern || '').trim();
+    cfg.rules = (Array.isArray(cfg.rules) ? cfg.rules : []).map(r => String(r).trim()).filter(Boolean);
     return cfg;
   }
 
   function saveCfg(cfg) {
     GM_setValue(CFG_KEY, JSON.stringify({
       url: cfg.url, apiKey: cfg.apiKey, category: cfg.category,
-      sites: cfg.sites, extraPattern: cfg.extraPattern,
+      sites: cfg.sites, extraPattern: cfg.extraPattern, rules: cfg.rules,
     }));
   }
 
@@ -116,7 +123,7 @@
 
   // SABnzbd decides how to read the upload from its file name, so the name must end in
   // .nzb or .nzb.gz to match the real content.
-  function pickName(headers, finalUrl, kind) {
+  function pickName(headers, finalUrl, kind, fallback) {
     let name = '';
     const cd = /content-disposition:[^\r\n]*/i.exec(headers || '');
     if (cd) {
@@ -125,6 +132,7 @@
       try { name = star ? decodeURIComponent(star[1].trim()) : (plain ? plain[1].trim() : ''); }
       catch (e) { name = plain ? plain[1].trim() : ''; }
     }
+    if (!name && fallback) name = fallback; // button downloads: the address holds a token, never a name
     if (!name) {
       try { name = decodeURIComponent(new URL(finalUrl).pathname.split('/').pop() || ''); } catch (e) { /* none */ }
     }
@@ -142,6 +150,58 @@
       'Content-Type: ' + mime + '\r\n\r\n');
     const tail = enc.encode('\r\n--' + boundary + '--\r\n');
     return { boundary, blob: new Blob([head, bytes, tail]) };
+  }
+
+  // ---------- button rules ----------
+  //
+  // One rule per line, fields separated by " => ":
+  //   SELECTOR => ID REGEX => LINK TEMPLATE [=> CHECK]
+  //   SELECTOR       CSS selector of the button (a click anywhere inside it counts)
+  //   ID REGEX       tested against the button's onclick text (or its HTML); its groups are {1}, {2} ...
+  //   LINK TEMPLATE  the download address; {1} is regex group 1, {name} is a JavaScript variable of the page
+  //   CHECK          optional request the site makes before it downloads: METHOD url data -> expected reply
+  const RULE_SEP = ' => ';
+
+  function parseRule(line) {
+    const parts = line.split(RULE_SEP).map(x => x.trim());
+    if (parts.length < 3 || parts.length > 4) throw new Error('needs 3 or 4 parts separated by " => "');
+    const [selector, idRe, link, checkStr] = parts;
+    if (!selector || !idRe || !link) throw new Error('a part is empty');
+    document.querySelector(selector); // throws when the selector is invalid
+    const re = new RegExp(idRe);
+    let check = null;
+    if (checkStr) {
+      const m = /^(GET|POST)\s+(\S+)(?:\s+(\S+))?\s+->\s*(.*)$/i.exec(checkStr);
+      if (!m) throw new Error('the check must look like: POST https://site/path data -> 0');
+      check = { method: m[1].toUpperCase(), url: m[2], data: m[3] || '', expect: m[4].trim() };
+    }
+    return { selector, re, link, check };
+  }
+
+  // a JavaScript variable of the page: read it directly, or find "name = 'value'" in the page's own scripts
+  function getPageVar(name) {
+    try {
+      const v = unsafeWindow[name];
+      if (typeof v === 'string' || typeof v === 'number') return v;
+    } catch (e) { /* not readable */ }
+    const re = new RegExp('\\b' + name + '\\s*[:=]\\s*["\']?([\\w.~%-]+)["\']?');
+    for (const sc of document.scripts) {
+      const m = re.exec(sc.textContent || '');
+      if (m) return m[1];
+    }
+    return undefined;
+  }
+
+  function fillTemplate(tpl, m) {
+    return tpl.replace(/\{(\w+)\}/g, (all, k) => {
+      const v = /^\d+$/.test(k) ? m[Number(k)] : getPageVar(k);
+      if (v === undefined || v === null || v === '') throw new Error('Could not find "' + k + '" on this page.');
+      return encodeURIComponent(String(v));
+    });
+  }
+
+  function pageTitleName() {
+    return (document.title || '').replace(/[\\\/\r\n"]/g, '_').trim().slice(0, 150) || 'download';
   }
 
   // ---------- network ----------
@@ -166,7 +226,7 @@
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-  async function fetchNzb(url) {
+  async function fetchNzb(url, fallbackName) {
     let r;
     try { r = await request({ method: 'GET', url, responseType: 'arraybuffer' }); }
     catch (e) { throw new Error('Could not download the NZB from the site (' + e.message.toLowerCase() + ').'); }
@@ -174,7 +234,7 @@
     const bytes = new Uint8Array(r.response);
     const kind = sniff(bytes);
     if (!kind) throw new Error("That link didn't return an NZB (login or error page?)");
-    return { bytes, kind, name: pickName(r.responseHeaders, r.finalUrl || url, kind) };
+    return { bytes, kind, name: pickName(r.responseHeaders, r.finalUrl || url, kind, fallbackName) };
   }
 
   // Connection errors are retried up to 3 times (SABnzbd may be restarting).
@@ -210,6 +270,17 @@
     try { data = JSON.parse(r.responseText); } catch (e) { throw new Error("That address doesn't look like SABnzbd"); }
     if (data && data.queue) return;
     throw new Error((data && data.error) || 'Unexpected reply from SABnzbd');
+  }
+
+  // The site's own pre-check (daily limit etc.), repeated so its rules still apply.
+  async function runCheck(check) {
+    const post = check.method === 'POST';
+    const headers = { 'X-Requested-With': 'XMLHttpRequest' };
+    if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+    const r = await request({ method: check.method, url: check.url, headers, data: post ? check.data : undefined, responseType: 'text' });
+    if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + '.');
+    const reply = String(r.responseText).trim();
+    if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '").');
   }
 
   // ---------- UI ----------
@@ -307,7 +378,11 @@
     dlg.appendChild(field('API key', key, 'Config > General in SABnzbd.'));
     dlg.appendChild(field('Category', cat));
     dlg.appendChild(field('Sites (one per line)', sites, 'Subdomains are included. NZB links (.nzb / .nzb.gz) on these sites are sent to SABnzbd.'));
+    const rules = Object.assign(document.createElement('textarea'), { value: cfg.rules.join('\n'), id: 'snz-rules', spellcheck: false, wrap: 'off' });
+    rules.style.height = '90px';
+    rules.placeholder = 'optional - see the README';
     dlg.appendChild(field('Extra link pattern', pat, 'Regex. For sites whose NZB links do not end in .nzb. Matched against the full link.'));
+    dlg.appendChild(field('Button rules (one per line)', rules, 'For sites that only have a download button. Format: selector => id regex => link template [=> check]'));
 
     const status = document.createElement('div');
     status.className = 'snz-status';
@@ -341,12 +416,18 @@
         try { new RegExp(pat.value.trim(), 'i'); }
         catch (e) { say('The extra link pattern is not a valid regex.', false); return; }
       }
+      const ruleLines = rules.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      for (let i = 0; i < ruleLines.length; i++) {
+        try { parseRule(ruleLines[i]); }
+        catch (e) { say('Button rule ' + (i + 1) + ': ' + e.message, false); return; }
+      }
       const next = {
         url: normUrl(url.value) || DEFAULTS.url,
         apiKey: key.value.trim(),
         category: cat.value.trim(),
         sites: Array.from(new Set(sites.value.split(/\r?\n/).map(normHost).filter(Boolean))),
         extraPattern: pat.value.trim(),
+        rules: ruleLines,
       };
       saveCfg(next);
       close();
@@ -361,7 +442,8 @@
 
   const busy = new Set();
 
-  async function handleLink(href, cfg) {
+  async function handleLink(href, cfg, opts) {
+    opts = opts || {};
     if (!cfg.apiKey) {
       toast('Send NZB: enter your SABnzbd address and API key first.', { ok: false });
       openSettings();
@@ -371,7 +453,8 @@
     busy.add(href);
     toast('Sending to SABnzbd…', { sticky: true });
     try {
-      const file = await fetchNzb(href);
+      if (opts.check) await runCheck(opts.check);
+      const file = await fetchNzb(href, opts.fallbackName);
       const data = await uploadToSab(cfg, file);
       if (data && data.status && Array.isArray(data.nzo_ids) && data.nzo_ids.length) {
         toast('Sent to SABnzbd: ' + file.name);
@@ -382,7 +465,7 @@
       }
     } catch (e) {
       const msg = /[.!?]$/.test(e.message) ? e.message : e.message + '.';
-      toast(msg + ' Shift+click the link to download it normally.', { ok: false });
+      toast(msg + ' Shift+click to download it normally.', { ok: false });
     } finally {
       busy.delete(href);
     }
@@ -390,14 +473,41 @@
 
   function onClick(e) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
-    if (!a) return;
+    const t = e.target && e.target.closest ? e.target : null;
+    if (!t) return;
     const cfg = loadCfg();
     if (!siteMatch(cfg.sites, location.hostname)) return;
-    if (!isNzbLink(a, cfg)) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    handleLink(new URL(a.href, location.href).href, cfg);
+
+    const a = t.closest('a[href]');
+    if (a && isNzbLink(a, cfg)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handleLink(new URL(a.href, location.href).href, cfg);
+      return;
+    }
+
+    for (const line of cfg.rules) {
+      let rule;
+      try { rule = parseRule(line); } catch (err) { continue; }
+      const el = t.closest(rule.selector);
+      if (!el) continue;
+      const m = rule.re.exec(el.getAttribute('onclick') || el.outerHTML);
+      if (!m) continue;
+      e.preventDefault();
+      e.stopImmediatePropagation(); // the button's own onclick must not run
+      try {
+        const opts = { fallbackName: pageTitleName() };
+        const href = fillTemplate(rule.link, m);
+        if (rule.check) {
+          opts.check = { method: rule.check.method, url: fillTemplate(rule.check.url, m),
+            data: fillTemplate(rule.check.data, m), expect: rule.check.expect };
+        }
+        handleLink(href, cfg, opts);
+      } catch (err) {
+        toast(err.message + ' Shift+click to use the button normally.', { ok: false });
+      }
+      return;
+    }
   }
 
   document.addEventListener('click', onClick, true);

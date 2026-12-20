@@ -4,7 +4,7 @@ Tampermonkey userscript for Firefox. On the sites you choose, clicking an NZB
 link sends it straight to SABnzbd. The file is never saved, so there is no
 browser download and no "open with" setup.
 
-Current version: **v1.0.0**
+Current version: **v1.0.1**
 
 ## What it does
 
@@ -27,6 +27,14 @@ SABnzbd reads the file according to its name.
 
 Open `send-nzb.user.js` in the repo on GitHub and use the Raw button.
 Tampermonkey offers to install it.
+
+## Updating
+
+The script has an update address, so Tampermonkey can fetch new versions from this
+repo. In the Tampermonkey dashboard use "Check for userscript updates", or wait
+for its automatic check. An update is only offered when the `@version` in the repo
+is higher than the installed one. A copy that was installed before v1.0.1 has no update
+address; install it once more from the Raw link.
 
 ## Settings
 

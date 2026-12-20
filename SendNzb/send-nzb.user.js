@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.2.0
+// @version      1.3.0
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -38,8 +38,9 @@
  * A send only counts when SABnzbd replies status true with a job ID.
  * A duplicate that SABnzbd discards has no job ID and is shown as a failure.
  *
- * FRAMES: the script also runs inside frames (some sites put their download buttons in one). A frame
- * sends its toasts and the settings window to the top page, because a frame is too small for them.
+ * FRAMES: some sites put their download buttons in a frame. The script runs inside frames that Tampermonkey
+ * injects it into (they send their toasts and the settings window to the top page), and the top page also
+ * reaches into frames it can read itself (blank, inline or same-site frames, which Tampermonkey skips).
  *
  * The script is injected on every http(s) page (Tampermonkey cannot match a list that
  * you edit later), but on a site that is not in your list it does nothing except
@@ -49,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.2.0'; // keep in step with @version
+  const VERSION = '1.3.0'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -183,19 +184,21 @@
   }
 
   // a JavaScript variable of the page: read it directly, or find "name = 'value'" in the page's own scripts
-  function getPageVar(name) {
-    try {
-      const v = unsafeWindow[name];
-      if (typeof v === 'string' || typeof v === 'number') return v;
-    } catch (e) { /* not readable */ }
-    if (!isTop) {
+  // `doc` is the document the button is in (a frame's, or the page's own)
+  function getPageVar(name, doc) {
+    doc = doc || document;
+    const wins = [];
+    try { if (doc.defaultView) wins.push(doc.defaultView.wrappedJSObject || doc.defaultView); } catch (e) { /* none */ }
+    wins.push(unsafeWindow);
+    if (!isTop) { try { wins.push(unsafeWindow.parent); } catch (e) { /* other origin */ } }
+    for (const w of wins) {
       try {
-        const v = unsafeWindow.parent[name];
+        const v = w[name];
         if (typeof v === 'string' || typeof v === 'number') return v;
-      } catch (e) { /* other origin */ }
+      } catch (e) { /* not readable */ }
     }
     const re = new RegExp('\\b' + name + '\\s*[:=]\\s*["\']?([\\w.~%-]+)["\']?');
-    const docs = [document];
+    const docs = [doc, document];
     if (!isTop) { try { docs.push(window.parent.document); } catch (e) { /* other origin */ } }
     for (const d of docs) {
       for (const sc of d.scripts) {
@@ -206,9 +209,9 @@
     return undefined;
   }
 
-  function fillTemplate(tpl, m) {
+  function fillTemplate(tpl, m, doc) {
     return tpl.replace(/\{(\w+)\}/g, (all, k) => {
-      const v = /^\d+$/.test(k) ? m[Number(k)] : getPageVar(k);
+      const v = /^\d+$/.test(k) ? m[Number(k)] : getPageVar(k, doc);
       if (v === undefined || v === null || v === '') throw new Error('Could not find "' + k + '" on this page.');
       return encodeURIComponent(String(v));
     });
@@ -462,6 +465,7 @@
         rules: ruleLines,
       };
       saveCfg(next);
+      maybeWatch();
       close();
       toast('Send NZB settings saved.');
     });
@@ -472,23 +476,24 @@
 
   // ---------- "check this page" ----------
 
-  function diagnose() {
+  function diagnose(inDoc) {
+    const doc = inDoc || document;
     const cfg = loadCfg();
     const L = [];
     const host = normHost(location.hostname);
     const listed = siteMatch(cfg.sites, host);
-    L.push('Send NZB v' + VERSION);
-    L.push('Page: ' + host + (listed ? ' - in your Sites list (' + listed + ')' : ' - NOT in your Sites list, so nothing happens here'));
-    L.push('SABnzbd: ' + (cfg.apiKey ? 'address and API key are set' : 'API key is MISSING'));
+    if (!inDoc) L.push('Send NZB v' + VERSION);
+    if (!inDoc) L.push('Page: ' + host + (listed ? ' - in your Sites list (' + listed + ')' : ' - NOT in your Sites list, so nothing happens here'));
+    if (!inDoc) L.push('SABnzbd: ' + (cfg.apiKey ? 'address and API key are set' : 'API key is MISSING'));
     const frames = document.querySelectorAll('iframe').length;
-    if (isTop && frames) L.push('This page has ' + frames + ' frame(s); each one that answers is listed below.');
-    L.push('NZB links found on this page: ' + Array.from(document.querySelectorAll('a[href]')).filter(a => isNzbLink(a, cfg)).length);
+    if (!inDoc && isTop && frames) L.push('This page has ' + frames + ' frame(s); each one is listed below.');
+    L.push('NZB links found ' + (inDoc ? 'in this frame' : 'on this page') + ': ' + Array.from(doc.querySelectorAll('a[href]')).filter(a => isNzbLink(a, cfg)).length);
     if (!cfg.rules.length) L.push('Button rules: none saved');
     cfg.rules.forEach((line, i) => {
       const n = 'Rule ' + (i + 1) + ': ';
       let rule;
       try { rule = parseRule(line); } catch (e) { L.push(n + 'cannot be used - ' + e.message); return; }
-      const els = Array.from(document.querySelectorAll(rule.selector));
+      const els = Array.from(doc.querySelectorAll(rule.selector));
       L.push(n + 'selector "' + rule.selector + '" matches ' + els.length + ' element(s)');
       if (!els.length) return;
       const text = el => el.getAttribute('onclick') || el.outerHTML;
@@ -498,10 +503,10 @@
       const all = rule.link + ' ' + (rule.check ? rule.check.url + ' ' + rule.check.data : '');
       const names = Array.from(new Set((all.match(/\{[A-Za-z_]\w*\}/g) || []).map(x => x.slice(1, -1))));
       names.forEach(v => {
-        const val = getPageVar(v);
+        const val = getPageVar(v, doc);
         L.push('  page variable ' + v + ': ' + (val === undefined ? 'NOT FOUND' : 'found (' + String(val).length + ' characters)'));
       });
-      try { fillTemplate(rule.link, rule.re.exec(text(hits[0]))); L.push('  the download address can be built - a click should work'); }
+      try { fillTemplate(rule.link, rule.re.exec(text(hits[0])), doc); L.push('  the download address can be built - a click should work'); }
       catch (e) { L.push('  the download address cannot be built: ' + e.message); }
     });
     return L;
@@ -547,9 +552,16 @@
   function renderDiag() {
     if (!diagBox) return;
     const L = diagnose();
-    diagReplies.forEach(r => { L.push('', '--- Frame at ' + r.host + ' ---'); r.lines.forEach(x => L.push(x)); });
-    const missing = diagWaiting - diagReplies.length;
-    if (diagTimedOut && missing > 0) L.push('', missing + ' frame(s) did not answer (the script may not run in them).');
+    Array.from(document.querySelectorAll('iframe')).forEach((f, i) => {
+      let where = 'blank or inline (no address)';
+      try { if (f.getAttribute('src') && !/^(about|javascript):/i.test(f.getAttribute('src'))) where = new URL(f.src, location.href).host || where; } catch (e) { /* keep */ }
+      L.push('', '--- Frame ' + (i + 1) + ': ' + where + (f.hasAttribute('sandbox') ? ', sandboxed' : '') + ' ---');
+      let fd = null;
+      try { fd = f.contentDocument; } catch (e) { /* other origin */ }
+      if (fd) { L.push('read directly from this page'); diagnose(fd).forEach(x => L.push(x)); }
+      else L.push('cannot be read from this page (another site); it needs the script to run inside it');
+    });
+    diagReplies.forEach(r => { L.push('', '--- Frame at ' + r.host + ' answered itself ---'); r.lines.forEach(x => L.push(x)); });
     diagBox.textContent = L.join('\n');
   }
 
@@ -588,16 +600,20 @@
 
   function onClick(e) {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-    const t = e.target && e.target.closest ? e.target : null;
+    const first = e.composedPath ? e.composedPath()[0] : null; // reaches into open shadow roots
+    const t = first && first.closest ? first : (e.target && e.target.closest ? e.target : null);
     if (!t) return;
+    const doc = t.ownerDocument || document;
     const cfg = loadCfg();
-    if (!siteMatch(cfg.sites, location.hostname)) return;
+    let host = '';
+    try { host = doc.location.hostname; } catch (err) { /* none */ }
+    if (!siteMatch(cfg.sites, host || location.hostname)) return; // a blank frame counts as the page it is in
 
     const a = t.closest('a[href]');
     if (a && isNzbLink(a, cfg)) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      handleLink(new URL(a.href, location.href).href, cfg);
+      handleLink(new URL(a.href, doc.baseURI || location.href).href, cfg);
       return;
     }
 
@@ -612,10 +628,10 @@
       e.stopImmediatePropagation(); // the button's own onclick must not run
       try {
         const opts = { fallbackName: pageTitleName() };
-        const href = fillTemplate(rule.link, m);
+        const href = fillTemplate(rule.link, m, doc);
         if (rule.check) {
-          opts.check = { method: rule.check.method, url: fillTemplate(rule.check.url, m),
-            data: fillTemplate(rule.check.data, m), expect: rule.check.expect };
+          opts.check = { method: rule.check.method, url: fillTemplate(rule.check.url, m, doc),
+            data: fillTemplate(rule.check.data, m, doc), expect: rule.check.expect };
         }
         handleLink(href, cfg, opts);
       } catch (err) {
@@ -626,6 +642,42 @@
   }
 
   document.addEventListener('click', onClick, true);
+
+  // ---------- frames the top page can read ----------
+  //
+  // Tampermonkey skips blank and inline frames, so the top page attaches the click handler to every frame whose
+  // document it can read, now and as frames are added. Only done on sites in your list.
+
+  const hookedDocs = new WeakSet();
+  const seenFrames = new WeakSet();
+  let watching = false;
+
+  function hookFrame(f) {
+    const tryHook = () => { try { hookDoc(f.contentDocument); } catch (e) { /* another origin */ } };
+    if (!seenFrames.has(f)) { seenFrames.add(f); f.addEventListener('load', tryHook); }
+    tryHook();
+  }
+
+  function hookDoc(d) {
+    if (!d || hookedDocs.has(d)) return;
+    hookedDocs.add(d);
+    if (d !== document) d.addEventListener('click', onClick, true);
+    const scan = () => d.querySelectorAll('iframe').forEach(hookFrame);
+    scan();
+    try {
+      new MutationObserver(muts => {
+        const added = muts.some(m => Array.from(m.addedNodes).some(n => n.nodeType === 1 && (n.tagName === 'IFRAME' || (n.querySelector && n.querySelector('iframe')))));
+        if (added) scan();
+      }).observe(d.documentElement || d, { childList: true, subtree: true });
+    } catch (e) { /* no observer */ }
+  }
+
+  function maybeWatch() {
+    if (!isTop || watching || !siteMatch(loadCfg().sites, location.hostname)) return;
+    watching = true;
+    hookDoc(document);
+  }
+  maybeWatch();
 
   // ---------- frames: messages between a frame and the top page ----------
 
@@ -666,6 +718,7 @@
       const cfg = loadCfg();
       if (!cfg.sites.includes(here)) cfg.sites.push(here);
       saveCfg(cfg);
+      maybeWatch();
       toast('Send NZB is on for ' + here + '. NZB links here now go to SABnzbd.');
     });
   }

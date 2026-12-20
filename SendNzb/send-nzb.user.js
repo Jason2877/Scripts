@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.2
+// @version      1.3.3
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.2'; // keep in step with @version
+  const VERSION = '1.3.3'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -184,9 +184,28 @@
   }
 
   // a JavaScript variable of the page: read it directly, or find "name = 'value'" in the page's own scripts
+  // Reads a page variable. Order: the page's window, then a tiny script run inside the page (this also reaches
+  // `let` and `const` variables, which are not on window), then a text search of the page's scripts.
+  // lastVarSource says which one answered, for the check.
+  let lastVarSource = '';
+  function readViaPage(name, doc) {
+    try {
+      const key = 'snzv' + Math.random().toString(36).slice(2);
+      const sc = doc.createElement('script');
+      sc.textContent = 'try{document.documentElement.setAttribute("data-' + key + '",String(typeof ' + name +
+        '!=="undefined"?' + name + ':""))}catch(e){}';
+      (doc.head || doc.documentElement).appendChild(sc);
+      sc.remove();
+      const v = doc.documentElement.getAttribute('data-' + key);
+      doc.documentElement.removeAttribute('data-' + key);
+      return v || undefined;
+    } catch (e) { return undefined; }
+  }
+
   // `doc` is the document the button is in (a frame's, or the page's own)
   function getPageVar(name, doc) {
     doc = doc || document;
+    lastVarSource = '';
     const wins = [];
     try { if (doc.defaultView) wins.push(doc.defaultView.wrappedJSObject || doc.defaultView); } catch (e) { /* none */ }
     wins.push(unsafeWindow);
@@ -194,16 +213,18 @@
     for (const w of wins) {
       try {
         const v = w[name];
-        if (typeof v === 'string' || typeof v === 'number') return v;
+        if ((typeof v === 'string' || typeof v === 'number') && String(v) !== '') { lastVarSource = 'the page window'; return v; }
       } catch (e) { /* not readable */ }
     }
-    const re = new RegExp('\\b' + name + '\\s*[:=]\\s*["\']?([\\w.~%-]+)["\']?');
+    const viaPage = readViaPage(name, doc);
+    if (viaPage !== undefined) { lastVarSource = 'a script run in the page'; return viaPage; }
+    const re = new RegExp('\\b' + name + '\\s*[:=]\\s*["\']([\\w.~%-]+)["\']');
     const docs = [doc, document];
     if (!isTop) { try { docs.push(window.parent.document); } catch (e) { /* other origin */ } }
     for (const d of docs) {
       for (const sc of d.scripts) {
         const m = re.exec(sc.textContent || '');
-        if (m) return m[1];
+        if (m) { lastVarSource = 'a text search of the page code (least reliable)'; return m[1]; }
       }
     }
     return undefined;
@@ -543,7 +564,7 @@
       const names = Array.from(new Set((all.match(/\{[A-Za-z_]\w*\}/g) || []).map(x => x.slice(1, -1))));
       names.forEach(v => {
         const val = getPageVar(v, doc);
-        L.push('  page variable ' + v + ': ' + (val === undefined ? 'NOT FOUND' : 'found (' + String(val).length + ' characters)'));
+        L.push('  page variable ' + v + ': ' + (val === undefined ? 'NOT FOUND' : 'found (' + String(val).length + ' characters, read from ' + lastVarSource + ')'));
       });
       try { fillTemplate(rule.link, rule.re.exec(text(hits[0])), doc); L.push('  the download address can be built - a click should work'); }
       catch (e) { L.push('  the download address cannot be built: ' + e.message); }

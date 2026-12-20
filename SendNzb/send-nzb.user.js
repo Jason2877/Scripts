@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.0
+// @version      1.3.1
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.0'; // keep in step with @version
+  const VERSION = '1.3.1'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -476,6 +476,24 @@
 
   // ---------- "check this page" ----------
 
+  // walks a document, its readable frames and open shadow roots; calls fn(element, where)
+  function walkAll(doc, where, fn, depth) {
+    if ((depth || 0) > 6) return;
+    const visit = (root, label) => {
+      root.querySelectorAll('*').forEach(el => {
+        fn(el, label);
+        if (el.shadowRoot) visit(el.shadowRoot, label + ' > shadow of <' + el.localName + '>');
+        if (el.localName === 'iframe') {
+          let d = null;
+          try { d = el.contentDocument; } catch (e) { /* other origin */ }
+          if (d) walkAll(d, label + ' > frame', fn, (depth || 0) + 1);
+          else fn(null, label + ' > frame from another site');
+        }
+      });
+    };
+    visit(doc, where);
+  }
+
   function diagnose(inDoc) {
     const doc = inDoc || document;
     const cfg = loadCfg();
@@ -488,6 +506,26 @@
     const frames = document.querySelectorAll('iframe').length;
     if (!inDoc && isTop && frames) L.push('This page has ' + frames + ' frame(s); each one is listed below.');
     L.push('NZB links found ' + (inDoc ? 'in this frame' : 'on this page') + ': ' + Array.from(doc.querySelectorAll('a[href]')).filter(a => isNzbLink(a, cfg)).length);
+    if (!inDoc) {
+      cfg.rules.forEach((line, i) => {
+        let rule;
+        try { rule = parseRule(line); } catch (e) { return; }
+        const found = {}; let total = 0; const foreign = new Set(); let first = '';
+        walkAll(document, 'main page', (el, where) => {
+          if (!el) { foreign.add(where); return; }
+          const txt = el.getAttribute('onclick');
+          if (txt && rule.re.test(txt)) {
+            total++; found[where] = (found[where] || 0) + 1;
+            if (!first) first = '<' + el.localName + ' class="' + (el.className || '') + '"' + (el.id ? ' id="' + el.id + '"' : '') + '>';
+          }
+        });
+        L.push('Search everywhere for rule ' + (i + 1) + ' (any element whose onclick matches the ID regex): ' + total + ' found');
+        Object.keys(found).forEach(k => L.push('  ' + found[k] + ' in ' + k));
+        if (first) L.push('  first one is ' + first + ' - the rule selector must match this');
+        foreign.forEach(k => L.push('  could not look inside: ' + k));
+        if (!total) L.push('  none - the buttons may be drawn later, by script, or sit in a frame from another site');
+      });
+    }
     if (!cfg.rules.length) L.push('Button rules: none saved');
     cfg.rules.forEach((line, i) => {
       const n = 'Rule ' + (i + 1) + ': ';

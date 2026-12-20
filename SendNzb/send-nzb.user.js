@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.1.0
+// @version      1.1.1
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -47,6 +47,7 @@
 (function () {
   'use strict';
 
+  const VERSION = '1.1.1'; // keep in step with @version
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
     url: 'http://localhost:8080',
@@ -316,6 +317,8 @@
         border-radius:5px; cursor:pointer; font:13px sans-serif; }
       .snz-dialog button:hover { border-color:var(--n-accent); }
       .snz-dialog button.snz-primary { background:var(--n-accent); border-color:var(--n-accent); color:#fff; }
+      .snz-pre { margin:0; padding:8px 10px; background:var(--n-bg); border:1px solid var(--n-border); border-radius:5px;
+        font:12px/1.5 monospace; white-space:pre-wrap; word-break:break-word; user-select:text; }
       .snz-status { min-height:16px; font-size:12px; }
       .snz-status.snz-ok { color:var(--n-green); }
       .snz-status.snz-bad { color:var(--n-red); }
@@ -438,6 +441,70 @@
     (cfg.apiKey ? url : key).focus();
   }
 
+  // ---------- "check this page" ----------
+
+  function diagnose() {
+    const cfg = loadCfg();
+    const L = [];
+    const host = normHost(location.hostname);
+    const listed = siteMatch(cfg.sites, host);
+    L.push('Send NZB v' + VERSION);
+    L.push('Page: ' + host + (listed ? ' - in your Sites list (' + listed + ')' : ' - NOT in your Sites list, so nothing happens here'));
+    L.push('SABnzbd: ' + (cfg.apiKey ? 'address and API key are set' : 'API key is MISSING'));
+    const frames = document.querySelectorAll('iframe').length;
+    if (frames) L.push('Note: this page has ' + frames + ' frame(s). The script does not run inside frames.');
+    L.push('NZB links found on this page: ' + Array.from(document.querySelectorAll('a[href]')).filter(a => isNzbLink(a, cfg)).length);
+    if (!cfg.rules.length) L.push('Button rules: none saved');
+    cfg.rules.forEach((line, i) => {
+      const n = 'Rule ' + (i + 1) + ': ';
+      let rule;
+      try { rule = parseRule(line); } catch (e) { L.push(n + 'cannot be used - ' + e.message); return; }
+      const els = Array.from(document.querySelectorAll(rule.selector));
+      L.push(n + 'selector "' + rule.selector + '" matches ' + els.length + ' element(s)');
+      if (!els.length) return;
+      const text = el => el.getAttribute('onclick') || el.outerHTML;
+      const hits = els.filter(el => rule.re.test(text(el)));
+      L.push('  ' + hits.length + ' of them match the ID regex');
+      if (!hits.length) { L.push('  the first one reads: ' + text(els[0]).slice(0, 140)); return; }
+      const all = rule.link + ' ' + (rule.check ? rule.check.url + ' ' + rule.check.data : '');
+      const names = Array.from(new Set((all.match(/\{[A-Za-z_]\w*\}/g) || []).map(x => x.slice(1, -1))));
+      names.forEach(v => {
+        const val = getPageVar(v);
+        L.push('  page variable ' + v + ': ' + (val === undefined ? 'NOT FOUND' : 'found (' + String(val).length + ' characters)'));
+      });
+      try { fillTemplate(rule.link, rule.re.exec(text(hits[0]))); L.push('  the download address can be built - a click should work'); }
+      catch (e) { L.push('  the download address cannot be built: ' + e.message); }
+    });
+    return L;
+  }
+
+  function openCheck() {
+    ensureStyles();
+    if (document.querySelector('.snz-overlay')) return;
+    const overlay = document.createElement('div');
+    overlay.className = 'snz-overlay';
+    const dlg = document.createElement('div');
+    dlg.className = 'snz-dialog';
+    overlay.appendChild(dlg);
+    const h = document.createElement('h2');
+    h.textContent = 'Send NZB: check this page';
+    const pre = document.createElement('pre');
+    pre.className = 'snz-pre';
+    pre.textContent = diagnose().join('\n');
+    const row = document.createElement('div');
+    row.className = 'snz-row';
+    const grow = Object.assign(document.createElement('div'), { className: 'snz-grow' });
+    const close = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Close', className: 'snz-primary', id: 'snz-close' });
+    row.append(grow, close);
+    dlg.append(h, pre, row);
+    const done = () => { document.removeEventListener('keydown', onKey, true); overlay.remove(); };
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(); } };
+    document.addEventListener('keydown', onKey, true);
+    overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(); });
+    close.addEventListener('click', done);
+    document.documentElement.appendChild(overlay);
+  }
+
   // ---------- sending ----------
 
   const busy = new Set();
@@ -515,6 +582,7 @@
   // ---------- menu ----------
 
   GM_registerMenuCommand('Send NZB: settings', openSettings);
+  GM_registerMenuCommand('Send NZB: check this page', openCheck);
 
   const here = normHost(location.hostname);
   const listed = siteMatch(loadCfg().sites, here);

@@ -4,7 +4,7 @@ Tampermonkey userscript for Firefox. On the sites you choose, clicking an NZB
 link sends it straight to SABnzbd. The file is never saved, so there is no
 browser download and no "open with" setup.
 
-Current version: **v1.1.0**
+Current version: **v1.1.1**
 
 ## What it does
 
@@ -91,6 +91,7 @@ Notes:
 - If the site sends no file name, the job is named after the page title (the address holds a token, which is never used as a name).
 - The rule only applies on sites in your list. The Save button checks each rule and tells you which line is wrong.
 - Shift+click a button to run the site's own download instead.
+- If a rule does nothing, open the Tampermonkey menu on that page and choose **Send NZB: check this page**. It reports whether the site is in your list, how many elements the selector finds, whether the ID regex matches, and whether the page variables are found (without showing their values).
 
 ## Using it
 

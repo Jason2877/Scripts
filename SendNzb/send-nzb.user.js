@@ -1,14 +1,13 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.1.1
+// @version      1.2.0
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @match        http://*/*
 // @match        https://*/*
 // @run-at       document-end
-// @noframes
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -39,6 +38,9 @@
  * A send only counts when SABnzbd replies status true with a job ID.
  * A duplicate that SABnzbd discards has no job ID and is shown as a failure.
  *
+ * FRAMES: the script also runs inside frames (some sites put their download buttons in one). A frame
+ * sends its toasts and the settings window to the top page, because a frame is too small for them.
+ *
  * The script is injected on every http(s) page (Tampermonkey cannot match a list that
  * you edit later), but on a site that is not in your list it does nothing except
  * add its two menu entries.
@@ -47,7 +49,8 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.1.1'; // keep in step with @version
+  const VERSION = '1.2.0'; // keep in step with @version
+  const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
     url: 'http://localhost:8080',
@@ -185,10 +188,20 @@
       const v = unsafeWindow[name];
       if (typeof v === 'string' || typeof v === 'number') return v;
     } catch (e) { /* not readable */ }
+    if (!isTop) {
+      try {
+        const v = unsafeWindow.parent[name];
+        if (typeof v === 'string' || typeof v === 'number') return v;
+      } catch (e) { /* other origin */ }
+    }
     const re = new RegExp('\\b' + name + '\\s*[:=]\\s*["\']?([\\w.~%-]+)["\']?');
-    for (const sc of document.scripts) {
-      const m = re.exec(sc.textContent || '');
-      if (m) return m[1];
+    const docs = [document];
+    if (!isTop) { try { docs.push(window.parent.document); } catch (e) { /* other origin */ } }
+    for (const d of docs) {
+      for (const sc of d.scripts) {
+        const m = re.exec(sc.textContent || '');
+        if (m) return m[1];
+      }
     }
     return undefined;
   }
@@ -326,8 +339,24 @@
   }
 
   let toastEl = null, toastTimer = null;
+
+  // inside a frame the message is sent to the top page, which shows it
   function toast(msg, opts) {
     opts = opts || {};
+    if (!isTop) {
+      try { window.top.postMessage({ snz: 'toast', msg: String(msg), ok: opts.ok !== false, sticky: !!opts.sticky }, '*'); }
+      catch (e) { /* no top window */ }
+      return;
+    }
+    showToast(msg, opts);
+  }
+
+  function requestSettings() {
+    if (isTop) { openSettings(); return; }
+    try { window.top.postMessage({ snz: 'settings' }, '*'); } catch (e) { /* no top window */ }
+  }
+
+  function showToast(msg, opts) {
     ensureStyles();
     if (!toastEl || !toastEl.isConnected) {
       toastEl = document.createElement('div');
@@ -452,7 +481,7 @@
     L.push('Page: ' + host + (listed ? ' - in your Sites list (' + listed + ')' : ' - NOT in your Sites list, so nothing happens here'));
     L.push('SABnzbd: ' + (cfg.apiKey ? 'address and API key are set' : 'API key is MISSING'));
     const frames = document.querySelectorAll('iframe').length;
-    if (frames) L.push('Note: this page has ' + frames + ' frame(s). The script does not run inside frames.');
+    if (isTop && frames) L.push('This page has ' + frames + ' frame(s); each one that answers is listed below.');
     L.push('NZB links found on this page: ' + Array.from(document.querySelectorAll('a[href]')).filter(a => isNzbLink(a, cfg)).length);
     if (!cfg.rules.length) L.push('Button rules: none saved');
     cfg.rules.forEach((line, i) => {
@@ -490,19 +519,38 @@
     h.textContent = 'Send NZB: check this page';
     const pre = document.createElement('pre');
     pre.className = 'snz-pre';
-    pre.textContent = diagnose().join('\n');
+    diagBox = pre;
+    diagReplies = [];
+    diagWaiting = document.querySelectorAll('iframe').length;
+    renderDiag();
     const row = document.createElement('div');
     row.className = 'snz-row';
     const grow = Object.assign(document.createElement('div'), { className: 'snz-grow' });
     const close = Object.assign(document.createElement('button'), { type: 'button', textContent: 'Close', className: 'snz-primary', id: 'snz-close' });
     row.append(grow, close);
     dlg.append(h, pre, row);
-    const done = () => { document.removeEventListener('keydown', onKey, true); overlay.remove(); };
+    const done = () => { diagBox = null; document.removeEventListener('keydown', onKey, true); overlay.remove(); };
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(); } };
     document.addEventListener('keydown', onKey, true);
     overlay.addEventListener('mousedown', e => { if (e.target === overlay) done(); });
     close.addEventListener('click', done);
     document.documentElement.appendChild(overlay);
+    document.querySelectorAll('iframe').forEach(f => {
+      try { f.contentWindow.postMessage({ snz: 'diag-request' }, '*'); } catch (e) { /* not reachable */ }
+    });
+    setTimeout(() => { diagTimedOut = true; renderDiag(); }, 1500);
+    diagTimedOut = false;
+  }
+
+  let diagBox = null, diagReplies = [], diagWaiting = 0, diagTimedOut = false;
+
+  function renderDiag() {
+    if (!diagBox) return;
+    const L = diagnose();
+    diagReplies.forEach(r => { L.push('', '--- Frame at ' + r.host + ' ---'); r.lines.forEach(x => L.push(x)); });
+    const missing = diagWaiting - diagReplies.length;
+    if (diagTimedOut && missing > 0) L.push('', missing + ' frame(s) did not answer (the script may not run in them).');
+    diagBox.textContent = L.join('\n');
   }
 
   // ---------- sending ----------
@@ -513,7 +561,7 @@
     opts = opts || {};
     if (!cfg.apiKey) {
       toast('Send NZB: enter your SABnzbd address and API key first.', { ok: false });
-      openSettings();
+      requestSettings();
       return;
     }
     if (busy.has(href)) return;
@@ -579,8 +627,28 @@
 
   document.addEventListener('click', onClick, true);
 
-  // ---------- menu ----------
+  // ---------- frames: messages between a frame and the top page ----------
 
+  window.addEventListener('message', e => {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (isTop) {
+      if (d.snz === 'toast' && typeof d.msg === 'string') showToast(d.msg, { ok: d.ok ? undefined : false, sticky: !!d.sticky });
+      else if (d.snz === 'settings') openSettings();
+      else if (d.snz === 'diag-reply' && typeof d.host === 'string' && Array.isArray(d.lines)) {
+        diagReplies.push({ host: d.host, lines: d.lines.map(String) });
+        renderDiag();
+      }
+    } else if (d.snz === 'diag-request') {
+      try { window.parent.postMessage({ snz: 'diag-reply', host: location.hostname, lines: diagnose() }, '*'); } catch (err) { /* no parent */ }
+    }
+  });
+
+  // ---------- menu (top page only, so entries are not repeated for every frame) ----------
+
+  if (isTop) registerMenu();
+
+  function registerMenu() {
   GM_registerMenuCommand('Send NZB: settings', openSettings);
   GM_registerMenuCommand('Send NZB: check this page', openCheck);
 
@@ -600,5 +668,6 @@
       saveCfg(cfg);
       toast('Send NZB is on for ' + here + '. NZB links here now go to SABnzbd.');
     });
+  }
   }
 })();

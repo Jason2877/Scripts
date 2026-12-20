@@ -4,7 +4,7 @@ Tampermonkey userscript for Firefox. On the sites you choose, clicking an NZB
 link sends it straight to SABnzbd. The file is never saved, so there is no
 browser download and no "open with" setup.
 
-Current version: **v1.1.1**
+Current version: **v1.2.0**
 
 ## What it does
 
@@ -91,7 +91,7 @@ Notes:
 - If the site sends no file name, the job is named after the page title (the address holds a token, which is never used as a name).
 - The rule only applies on sites in your list. The Save button checks each rule and tells you which line is wrong.
 - Shift+click a button to run the site's own download instead.
-- If a rule does nothing, open the Tampermonkey menu on that page and choose **Send NZB: check this page**. It reports whether the site is in your list, how many elements the selector finds, whether the ID regex matches, and whether the page variables are found (without showing their values).
+- If a rule does nothing, open the Tampermonkey menu on that page and choose **Send NZB: check this page**. It reports whether the site is in your list, how many elements the selector finds, whether the ID regex matches, and whether the page variables are found (without showing their values). If the page has frames, each frame that answers is listed too.
 
 ## Using it
 
@@ -103,7 +103,10 @@ Notes:
 
 - The script is injected on every http(s) page, because Tampermonkey cannot
   match a list that you edit later. On a site that is not in your list it does
-  nothing except add its two menu entries.
+  nothing except add its menu entries.
+- It also runs inside frames, because some sites put their download buttons in
+  one. A frame must be on a listed site too. Its toasts and the settings window
+  open in the top page.
 - `@connect *` is needed because the SABnzbd address and the NZB sites are
   typed in. Tampermonkey asks once per address unless you allow it always.
 - The API key is stored in Tampermonkey's script storage.

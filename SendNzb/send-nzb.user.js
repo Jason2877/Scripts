@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.3
+// @version      1.3.4
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.3'; // keep in step with @version
+  const VERSION = '1.3.4'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -311,8 +311,39 @@
   }
 
   // The site's own pre-check (daily limit etc.), repeated so its rules still apply.
+  // Same-site checks are sent from inside the page, exactly as the site's own button does (its cookies, origin and
+  // headers). Resolves {status, text}, or null if the page could not do it, and then the userscript request is used.
+  function pageRequest(check) {
+    return new Promise(resolve => {
+      try {
+        if (new URL(check.url, location.href).origin !== location.origin) return resolve(null);
+        const key = 'snzr' + Math.random().toString(36).slice(2);
+        let done = false;
+        const finish = v => { if (!done) { done = true; document.removeEventListener(key, onEv); resolve(v); } };
+        const onEv = ev => { try { finish(JSON.parse(ev.detail)); } catch (e) { finish(null); } };
+        document.addEventListener(key, onEv);
+        const post = check.method === 'POST';
+        const opts = { method: check.method, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+        if (post) { opts.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'; opts.body = check.data; }
+        const sc = document.createElement('script');
+        sc.textContent = '(function(){var k=' + JSON.stringify(key) + ';function send(o){document.dispatchEvent(new CustomEvent(k,{detail:JSON.stringify(o)}))}' +
+          'try{fetch(' + JSON.stringify(check.url) + ',' + JSON.stringify(opts) + ').then(function(r){return r.text().then(function(t){send({status:r.status,text:t})})}).catch(function(){send(null)})}catch(e){send(null)}})();';
+        (document.head || document.documentElement).appendChild(sc);
+        sc.remove();
+        setTimeout(() => finish(null), 15000);
+      } catch (e) { resolve(null); }
+    });
+  }
+
   async function runCheck(check) {
     const post = check.method === 'POST';
+    const viaPage = await pageRequest(check);
+    if (viaPage) {
+      if (viaPage.status < 200 || viaPage.status >= 300) throw new Error('The site check failed: HTTP ' + viaPage.status + (String(viaPage.text || '').trim() ? ' (it said "' + String(viaPage.text).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');
+      const reply = String(viaPage.text).trim();
+      if (reply !== check.expect) throw new Error('The site did not allow the download (it replied "' + reply.slice(0, 80) + '").');
+      return;
+    }
     // look like the page's own request: same origin and referer, as the site's script would send
     const headers = { 'X-Requested-With': 'XMLHttpRequest', 'Origin': location.origin, 'Referer': location.href };
     if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';

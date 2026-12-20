@@ -4,7 +4,7 @@ Tampermonkey userscript for Firefox. On the sites you choose, clicking an NZB
 link sends it straight to SABnzbd. The file is never saved, so there is no
 browser download and no "open with" setup.
 
-Current version: **v1.3.5**
+Current version: **v1.3.6**
 
 ## What it does
 

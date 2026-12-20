@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Send NZB to SABnzbd
 // @namespace    send-nzb-sabnzbd
-// @version      1.3.5
+// @version      1.3.6
 // @description  Click an NZB link on a site you choose and it goes straight to SABnzbd. No download, no Firefox file association.
 // @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
 // @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/SendNzb/send-nzb.user.js
@@ -50,7 +50,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.3.5'; // keep in step with @version
+  const VERSION = '1.3.6'; // keep in step with @version
   const isTop = window === window.top;
   const CFG_KEY = 'snz.cfg';
   const DEFAULTS = {
@@ -316,7 +316,7 @@
   async function pageRequest(check) {
     try { if (new URL(check.url, location.href).origin !== location.origin) return null; } catch (e) { return null; }
     const post = check.method === 'POST';
-    const opts = { method: check.method, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+    const opts = { method: check.method, credentials: 'include', headers: {} };
     if (post) { opts.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'; opts.body = check.data; }
     const done = async (p, via) => { const r = await p; const t = await r.text(); return { status: r.status, text: t, via }; };
     // 1. the page's own fetch (Firefox: options are copied into the page)
@@ -339,7 +339,7 @@
         const onEv = ev => { try { const o = JSON.parse(ev.detail); if (o) o.via = 'the page (script)'; finish(o); } catch (e) { finish(null); } };
         document.addEventListener(key, onEv);
         const post = check.method === 'POST';
-        const opts = { method: check.method, credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } };
+        const opts = { method: check.method, credentials: 'include', headers: {} };
         if (post) { opts.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8'; opts.body = check.data; }
         const sc = document.createElement('script');
         sc.textContent = '(function(){var k=' + JSON.stringify(key) + ';function send(o){document.dispatchEvent(new CustomEvent(k,{detail:JSON.stringify(o)}))}' +
@@ -362,7 +362,7 @@
       return;
     }
     // look like the page's own request: same origin and referer, as the site's script would send
-    const headers = { 'X-Requested-With': 'XMLHttpRequest', 'Origin': location.origin, 'Referer': location.href };
+    const headers = { 'Origin': location.origin, 'Referer': location.href };
     if (post) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
     const r = await request({ method: check.method, url: check.url, headers, data: post ? check.data : undefined, responseType: 'text' });
     if (r.status < 200 || r.status >= 300) throw new Error('The site check failed: HTTP ' + r.status + ' [sent from the userscript]' + (String(r.responseText || '').trim() ? ' (it said "' + String(r.responseText).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) + '")' : '') + '.');

@@ -1,8 +1,10 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.7.0
+// @version      1.7.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
+// @updateURL    https://raw.githubusercontent.com/Jason2877/Scripts/main/Nyaa-Toolkit/nyaa-toolkit.user.js
+// @downloadURL  https://raw.githubusercontent.com/Jason2877/Scripts/main/Nyaa-Toolkit/nyaa-toolkit.user.js
 // @match        https://nyaa.si/*
 // @run-at       document-end
 // @noframes

@@ -18,6 +18,10 @@ scripts, and each feature can be switched off separately.
 Open `nyaa-toolkit.user.js` in the repo on GitHub and use the Raw button.
 Tampermonkey offers to install it. The script only runs on `https://nyaa.si/*`.
 
+To update, open Tampermonkey, choose the script and use **Check for userscript updates**.
+The script points at the file in this repo, so it updates from here.
+GitHub's raw links are cached for about 5 minutes after a push.
+
 ## Using it
 
 - Settings: **Alt+M**, the gear in the top bar (left of the search controls),

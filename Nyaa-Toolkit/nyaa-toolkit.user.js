@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.8.0
+// @version      1.8.1
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1494,16 +1494,30 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
         // The torrent's .torrent file from nyaa (as an ArrayBuffer), or null if it can't be had. A .torrent already
         // holds the file list and piece info, so the client can start at once instead of asking peers for it
         // (a magnet link only holds the hash). Never throws: the caller falls back to the magnet link.
+        // Returns { buf, name } where name is the file name nyaa gives the download (or '' if it gives none).
         async getTorrent(url) {
             try {
                 if (!url || new URL(url).origin !== location.origin) return null;
                 const r = await Http.request({ method: 'GET', url, responseType: 'arraybuffer', timeout: 20000 });
                 const buf = r.response;
                 if (r.status !== 200 || !buf || !buf.byteLength || buf.byteLength > 5e6) return null;
-                return new Uint8Array(buf)[0] === 0x64 ? buf : null; // a .torrent starts with "d" (bencoded dictionary)
+                if (new Uint8Array(buf)[0] !== 0x64) return null; // a .torrent starts with "d" (bencoded dictionary)
+                let name = '';
+                const h = r.responseHeaders || '';
+                const star = /content-disposition:[^\r\n]*filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/i.exec(h);
+                const plain = /content-disposition:[^\r\n]*filename\s*=\s*"?([^";\r\n]+)"?/i.exec(h);
+                try { name = star ? decodeURIComponent(star[1].trim()) : plain ? plain[1].trim() : ''; } catch (e) { name = plain ? plain[1].trim() : ''; }
+                return { buf, name };
             } catch (e) {
                 return null;
             }
+        },
+
+        // A safe file name for the upload: the download's own name, else the page title, always ending in .torrent
+        torrentFileName(name, title) {
+            let n = String(name || title || 'nyaa').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+            n = n.replace(/\.torrent$/i, '').slice(0, 150).trim() || 'nyaa';
+            return n + '.torrent';
         },
 
         // ArrayBuffer -> base64 text
@@ -1568,7 +1582,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
      *   name, port, hasUser, stripPath   – metadata for the settings dialog / URL cleanup
      *   reset()                          – forget the login/session (settings changed)
      *   lists(cfg)  -> { categories[], tags[], categoryLabel, tagsLabel, pathLabel }
-     *   add(cfg, magnet, { category, tags[], path, paused, torrent })   torrent = the .torrent file (ArrayBuffer) when we
+     *   add(cfg, magnet, { category, tags[], path, paused, torrent, torrentName })   torrent = the .torrent file (ArrayBuffer) when we
      *                                       have it, and then it is used instead of the magnet link
      * Session state lives inside each factory's closure, not in shared globals.
      * Errors thrown by add() may carry `duplicate = true` (already in the client).
@@ -1643,7 +1657,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
                 if (o.paused) { f.paused = 'true'; f.stopped = 'true'; }
                 let data, headers;
                 if (o.torrent) {
-                    const mp = Http.multipart(f, 'torrents', 'nyaa.torrent', o.torrent);
+                    const mp = Http.multipart(f, 'torrents', o.torrentName, o.torrent);
                     data = mp.data;
                     headers = { 'Content-Type': mp.contentType };
                 } else {
@@ -1784,7 +1798,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
                 const opts = { add_paused: !!o.paused };
                 if (o.path) opts.download_location = o.path;
                 const id = o.torrent
-                    ? await call(cfg, 'core.add_torrent_file', ['nyaa.torrent', Http.base64(o.torrent), opts])
+                    ? await call(cfg, 'core.add_torrent_file', [o.torrentName, Http.base64(o.torrent), opts])
                     : await call(cfg, 'core.add_torrent_magnet', [magnet, opts]);
                 if (!id) throw new Error(who + ': not added (duplicate or invalid link?).');
                 if (o.category) {
@@ -1914,9 +1928,11 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
 
     // Single path for every send, so the sent indicator can never be skipped
     async function sendMagnet(cfg, magnet, o, torrentUrl) {
-        const torrent = await Http.getTorrent(torrentUrl); // null -> the client gets the magnet link instead
+        const got = await Http.getTorrent(torrentUrl); // null -> the client gets the magnet link instead
+        const torrent = got ? got.buf : null;
+        const torrentName = got ? Http.torrentFileName(got.name, o.title) : '';
         try {
-            await Clients.all[cfg.client].add(cfg, magnet, { ...o, torrent });
+            await Clients.all[cfg.client].add(cfg, magnet, { ...o, torrent, torrentName });
         } catch (e) {
             if (e.duplicate) { Sent.mark(magnet, cfg.client); refreshSent(); }
             throw e;
@@ -2110,6 +2126,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
                 tags,
                 path: pathInput ? pathInput.value.trim() : '',
                 paused: paused.checked,
+                title,
             };
             send.disabled = true;
             status.textContent = 'Sending…';
@@ -2133,7 +2150,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
         const cfg = Config.get();
         let tags = [];
         try { tags = JSON.parse(GM_getValue('lastTags_' + cfg.client, '[]')); } catch (e) { /* ignore */ }
-        const o = { category: GM_getValue('lastCat_' + cfg.client, ''), tags, path: '', paused: false };
+        const o = { category: GM_getValue('lastCat_' + cfg.client, ''), tags, path: '', paused: false, title };
         link.classList.add('nsc-busy');
         try {
             await sendMagnet(cfg, magnet, o, torrentUrl);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.8.2
+// @version      1.8.3
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1651,6 +1651,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             async add(cfg, magnet, o) {
                 const f = {};
                 if (!o.torrent) f.urls = magnet;
+                else if (o.title) f.rename = o.title; // list name = the site's title (the file's own name stays on disk)
                 if (o.category) f.category = o.category;
                 if (o.tags.length) f.tags = o.tags.join(',');
                 if (o.path) f.savepath = o.path;

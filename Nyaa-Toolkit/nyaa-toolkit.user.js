@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Nyaa Toolkit
 // @namespace    nyaa-toolkit
-// @version      1.8.1
+// @version      1.8.2
 // @description  nyaa.si in one script: category/keyword filter, English titles (AniList), send to torrent client, AnimeTosho links. Each feature can be switched off from the userscript menu.
 // @match        https://nyaa.si/*
 // @run-at       document-end
@@ -1513,9 +1513,9 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             }
         },
 
-        // A safe file name for the upload: the download's own name, else the page title, always ending in .torrent
-        torrentFileName(name, title) {
-            let n = String(name || title || 'nyaa').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+        // A safe file name for the upload: the title on the site, else the download's own name, always ending in .torrent
+        torrentFileName(title, name) {
+            let n = String(title || name || 'nyaa').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
             n = n.replace(/\.torrent$/i, '').slice(0, 150).trim() || 'nyaa';
             return n + '.torrent';
         },
@@ -1930,7 +1930,7 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
     async function sendMagnet(cfg, magnet, o, torrentUrl) {
         const got = await Http.getTorrent(torrentUrl); // null -> the client gets the magnet link instead
         const torrent = got ? got.buf : null;
-        const torrentName = got ? Http.torrentFileName(got.name, o.title) : '';
+        const torrentName = got ? Http.torrentFileName(o.title, got.name) : '';
         try {
             await Clients.all[cfg.client].add(cfg, magnet, { ...o, torrent, torrentName });
         } catch (e) {
@@ -2282,7 +2282,8 @@ Modules.send = function (Core, GM_getValue, GM_setValue, GM_addValueChangeListen
             if (!mag) return;
             const link = buildSendLink(mag.getAttribute('href'), () => {
                 const t = row.querySelector('a[href^="/view/"]:not(.comments)');
-                return t ? t.textContent.trim() : 'torrent';
+                // the title attribute is the site's own title even when English Titles rewrites the visible text
+                return t ? (t.getAttribute('title') || t.textContent).trim() : 'torrent';
             }, false, sent, torrentLink(row));
             mag.insertAdjacentElement('afterend', link);
             Core.tidyLinkCell(mag.closest('td'));
